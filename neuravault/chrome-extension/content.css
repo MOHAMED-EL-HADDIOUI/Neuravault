@@ -1,0 +1,114 @@
+/* Neuravault Content Script Styles */
+
+/* Floating button when text is selected */
+.nv-selection-actions {
+  position: absolute;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  padding: 4px;
+  display: flex;
+  gap: 4px;
+  z-index: 2147483647;
+  animation: nv-fade-in 0.2s ease;
+}
+
+@keyframes nv-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nv-action-btn {
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.2s;
+  white-space: nowrap;
+}
+
+.nv-action-btn:hover {
+  background: #f3f4f6;
+}
+
+.nv-action-btn.primary {
+  background: #4f46e5;
+  color: white;
+}
+
+.nv-action-btn.primary:hover {
+  background: #4338ca;
+}
+
+/* Toast notification */
+.nv-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  background: #1f2937;
+  color: white;
+  padding: 12px 20px;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 2147483647;
+  animation: nv-slide-in 0.3s ease;
+  max-width: 300px;
+}
+
+@keyframes nv-slide-in {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.nv-toast.success {
+  background: #10b981;
+}
+
+.nv-toast.error {
+  background: #ef4444;
+}
+
+.nv-toast-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+.nv-toast-message {
+  font-size: 13px;
+  opacity: 0.9;
+}
+
+/* Highlight animation for saved content */
+@keyframes nv-highlight {
+  0% {
+    background-color: rgba(79, 70, 229, 0);
+  }
+  50% {
+    background-color: rgba(79, 70, 229, 0.2);
+  }
+  100% {
+    background-color: rgba(79, 70, 229, 0);
+  }
+}
+
+.nv-saved-highlight {
+  animation: nv-highlight 1.5s ease;
+}

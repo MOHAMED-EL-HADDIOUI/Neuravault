@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Neuravault Web Clipper</title>
+  <link rel="stylesheet" href="styles/popup.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <div class="header">
+      <img src="icons/icon32.png" alt="Neuravault" class="logo">
+      <h1>Neuravault</h1>
+    </div>
+
+    <!-- Auth Section -->
+    <div id="auth-section" class="section hidden">
+      <p class="info-text">Connect to your Neuravault account to save web content.</p>
+      <button id="btn-login" class="btn btn-primary">
+        <span class="btn-icon">🔐</span>
+        Login
+      </button>
+    </div>
+
+    <!-- Main Actions Section -->
+    <div id="main-section" class="section">
+      <!-- Vault Selector -->
+      <div class="form-group">
+        <label for="vault-select">Save to Vault</label>
+        <select id="vault-select" class="select">
+          <option value="" disabled selected>Loading vaults...</option>
+        </select>
+      </div>
+
+      <!-- Quick Save Button -->
+      <button id="btn-save-page" class="btn btn-primary btn-full">
+        <span class="btn-icon">💾</span>
+        Save Full Page
+      </button>
+
+      <!-- Divider -->
+      <div class="divider">
+        <span>or</span>
+      </div>
+
+      <!-- Selection Actions -->
+      <button id="btn-save-selection" class="btn btn-secondary btn-full" disabled>
+        <span class="btn-icon">📄</span>
+        Save Selected Text
+      </button>
+
+      <button id="btn-save-note" class="btn btn-secondary btn-full">
+        <span class="btn-icon">📝</span>
+        Quick Note
+      </button>
+
+      <!-- Settings Link -->
+      <div class="footer-links">
+        <a href="#" id="link-settings">⚙️ Settings</a>
+        <a href="#" id="link-logout">🚪 Logout</a>
+      </div>
+    </div>
+
+    <!-- Status/Loading Section -->
+    <div id="status-section" class="section hidden">
+      <div class="loading-spinner"></div>
+      <p id="status-text">Saving...</p>
+    </div>
+
+    <!-- Success Section -->
+    <div id="success-section" class="section hidden">
+      <div class="success-icon">✅</div>
+      <h2>Saved!</h2>
+      <p id="success-message">Content saved to your vault.</p>
+      <button id="btn-close" class="btn btn-primary btn-full">Close</button>
+    </div>
+
+    <!-- Error Section -->
+    <div id="error-section" class="section hidden">
+      <div class="error-icon">❌</div>
+      <h2>Error</h2>
+      <p id="error-message">Something went wrong.</p>
+      <button id="btn-retry" class="btn btn-primary btn-full">Try Again</button>
+    </div>
+  </div>
+
+  <!-- Note Modal -->
+  <div id="note-modal" class="modal hidden">
+    <div class="modal-content">
+      <h3>Quick Note</h3>
+      <textarea id="note-text" placeholder="Type your note here..."></textarea>
+      <div class="modal-actions">
+        <button id="btn-cancel-note" class="btn btn-secondary">Cancel</button>
+        <button id="btn-save-note-confirm" class="btn btn-primary">Save Note</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

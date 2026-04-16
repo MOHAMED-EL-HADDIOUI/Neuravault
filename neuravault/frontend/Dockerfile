@@ -1,10 +1,19 @@
-FROM node:20
+FROM node:20-alpine
 
 WORKDIR /app
 
-COPY package.json .
+# Copy package files
+COPY package*.json ./
+
+# Install dependencies
 RUN npm install
 
+# Copy application code
 COPY . .
 
-CMD ["npm", "run", "dev"]
+# Build the app
+RUN npm run build
+
+EXPOSE 3000
+
+CMD ["npm", "start"]
