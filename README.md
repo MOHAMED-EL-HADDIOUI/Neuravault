@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/MOHAMED-EL-HADDIOUI/Neuravault/main/docs/logo.svg" alt="Neuravault Logo" width="120">
+  <img src="docs/logo.svg" alt="Neuravault Logo" width="120">
 </p>
 
 # Neuravault
@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/MOHAMED-EL-HADDIOUI/Neuravault"><img src="https://img.shields.io/badge/GitHub-MOHAMED--EL--HADDIOUI-181717?style=flat-square&logo=github&logoColor=white" alt="GitHub"></a>
   <a href="https://www.linkedin.com/in/mohamed-el-haddioui-ba8ba8170/"><img src="https://img.shields.io/badge/LinkedIn-Mohamed%20El%20Haddioui-0A66C2?style=flat-square&logo=linkedin&logoColor=white" alt="LinkedIn"></a>
-  <a href="https://github.com/MOHAMED-EL-HADDIOUI/Neuravault/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square" alt="License"></a>
+  <a href="https://github.com/MOHAMED-EL-HADDIOUI/Neuravault/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square" alt="License"></a>
 </p>
 
 AI-powered personal knowledge management platform using **Gemini Embedding 2** for semantic search across your documents, notes, and web content.
