@@ -4,11 +4,10 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 import time
 import hashlib
-from collections import defaultdict
 from typing import Dict, Tuple
-import asyncio
 
 from app.core.config import settings
+from app.core.redis_rate_limit import check_rate_limit
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -28,9 +27,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "pro": (500, 5000),
             "team": (2000, 20000),
         }
-        self.request_counts: Dict[str, list] = defaultdict(list)
-        self.cleanup_interval = 3600
-        self._cleanup_task = None
 
     async def dispatch(self, request: Request, call_next):
         client_id = self._get_client_id(request)
@@ -41,60 +37,80 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         current_time = time.time()
 
-        if not self._check_rate_limit(
-            client_id, current_time, per_minute_limit, per_hour_limit
-        ):
+        minute_limited, minute_retry_after, minute_remaining = check_rate_limit(
+            identifier=client_id,
+            max_requests=per_minute_limit,
+            window_seconds=60,
+            key_prefix="rate_limit:middleware:minute",
+        )
+        hour_limited = False
+        hour_retry_after = None
+        if not minute_limited:
+            hour_limited, hour_retry_after, _ = check_rate_limit(
+                identifier=client_id,
+                max_requests=per_hour_limit,
+                window_seconds=3600,
+                key_prefix="rate_limit:middleware:hour",
+            )
+
+        if minute_limited or hour_limited:
+            retry_after = minute_retry_after or hour_retry_after or 60
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={
                     "detail": "Rate limit exceeded. Please try again later.",
-                    "retry_after_seconds": 60,
+                    "retry_after_seconds": retry_after,
                 },
                 headers={
                     "X-RateLimit-Limit": str(per_minute_limit),
                     "X-RateLimit-Remaining": "0",
-                    "X-RateLimit-Reset": str(int(current_time + 60)),
-                    "Retry-After": "60",
+                    "X-RateLimit-Reset": str(int(current_time + retry_after)),
+                    "Retry-After": str(retry_after),
                 },
             )
 
         response = await call_next(request)
 
-        remaining = self._get_remaining(client_id, current_time, per_minute_limit)
         response.headers["X-RateLimit-Limit"] = str(per_minute_limit)
-        response.headers["X-RateLimit-Remaining"] = str(remaining)
+        response.headers["X-RateLimit-Remaining"] = str(minute_remaining)
         response.headers["X-RateLimit-Reset"] = str(int(current_time + 60))
 
         return response
 
- def _get_real_client_ip(self, request: Request) -> str:
-     """
-     SECURITY: Get the real client IP, respecting TRUSTED_PROXIES.
-     X-Forwarded-For is only trusted when the direct connection is from a
-     known proxy. Otherwise, fall back to request.client.host.
-     This prevents IP spoofing via X-Forwarded-For manipulation.
-     """
-     remote_addr = request.client.host if request.client else None
-     if remote_addr and remote_addr in settings.TRUSTED_PROXIES:
-         forwarded = request.headers.get("X-Forwarded-For", "")
-         if forwarded:
-             # Take the leftmost (original client) IP from the chain
-             return forwarded.split(",")[0].strip()
-     return remote_addr or "unknown"
+    def _get_real_client_ip(self, request: Request) -> str:
+        """
+        SECURITY: Get the real client IP, respecting TRUSTED_PROXIES.
+        X-Forwarded-For is only trusted when the direct connection is from a
+        known proxy. Otherwise, fall back to request.client.host.
+        This prevents IP spoofing via X-Forwarded-For manipulation.
+        """
+        remote_addr = request.client.host if request.client else None
+        if remote_addr and remote_addr in settings.TRUSTED_PROXIES:
+            forwarded = request.headers.get("X-Forwarded-For", "")
+            if forwarded:
+                # Take the leftmost (original client) IP from the chain
+                return forwarded.split(",")[0].strip()
+        return remote_addr or "unknown"
 
- def _get_client_id(self, request: Request) -> str:
-     client_ip = self._get_real_client_ip(request)
+    def _get_client_id(self, request: Request) -> str:
+        client_ip = self._get_real_client_ip(request)
 
-     auth_header = request.headers.get("Authorization", "")
-     if auth_header.startswith("Bearer "):
-         token = auth_header[7:]
-         client_id = hashlib.sha256(
-             f"{client_ip}:{token[:20]}".encode()
-         ).hexdigest()[:16]
-     else:
-         client_id = hashlib.sha256(client_ip.encode()).hexdigest()[:16]
+        auth_header = request.headers.get("Authorization", "")
+        token = None
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+        else:
+            token = request.cookies.get("access_token")
 
-     return client_id
+        if token:
+            client_id = hashlib.sha256(
+                f"{client_ip}:{token[:20]}".encode()
+            ).hexdigest()[:16]
+        else:
+            client_id = hashlib.sha256(client_ip.encode()).hexdigest()[:16]
+
+        return client_id
+
     def _get_user_plan(self, request: Request) -> str:
         try:
             if hasattr(request.state, "user"):
@@ -105,11 +121,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         if hasattr(user.plan, "value")
                         else str(user.plan)
                     )
-            from app.models import User, PlanType
-
             auth_header = request.headers.get("Authorization", "")
+            token = None
             if auth_header.startswith("Bearer "):
                 token = auth_header[7:]
+            else:
+                token = request.cookies.get("access_token")
+
+            if token:
                 from app.services.auth import decode_token
 
                 payload = decode_token(token)
@@ -118,37 +137,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         except Exception:
             pass
         return "free"
-
-    def _check_rate_limit(
-        self,
-        client_id: str,
-        current_time: float,
-        per_minute_limit: int,
-        per_hour_limit: int,
-    ) -> bool:
-        cutoff_minute = current_time - 60
-        cutoff_hour = current_time - 3600
-
-        requests = self.request_counts[client_id]
-        requests = [ts for ts in requests if ts > cutoff_hour]
-        self.request_counts[client_id] = requests
-
-        minute_count = sum(1 for ts in requests if ts > cutoff_minute)
-        hour_count = len(requests)
-
-        if minute_count >= per_minute_limit or hour_count >= per_hour_limit:
-            return False
-
-        requests.append(current_time)
-        return True
-
-    def _get_remaining(
-        self, client_id: str, current_time: float, per_minute_limit: int
-    ) -> int:
-        cutoff_minute = current_time - 60
-        requests = self.request_counts.get(client_id, [])
-        recent = sum(1 for ts in requests if ts > cutoff_minute)
-        return max(0, per_minute_limit - recent)
 
 
 class EndpointRateLimit:
@@ -162,48 +150,52 @@ class EndpointRateLimit:
 
     async def __call__(self, request: Request):
         client_id = self._get_client_id(request)
-        current_time = time.time()
-        cutoff_minute = current_time - 60
-        cutoff_hour = current_time - 3600
-
-        requests = endpoint_counts.get(client_id, [])
-        requests = [ts for ts in requests if ts > cutoff_hour]
-
-        minute_count = sum(1 for ts in requests if ts > cutoff_minute)
-        hour_count = len(requests)
-
-        if minute_count >= self.requests_per_minute:
+        minute_limited, minute_retry_after, _ = check_rate_limit(
+            identifier=client_id,
+            max_requests=self.requests_per_minute,
+            window_seconds=60,
+            key_prefix="rate_limit:endpoint:minute",
+        )
+        if minute_limited:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Rate limit exceeded: {self.requests_per_minute} requests per minute",
-                headers={"Retry-After": "60"},
+                headers={"Retry-After": str(minute_retry_after or 60)},
             )
 
-        if hour_count >= self.requests_per_hour:
+        hour_limited = False
+        hour_retry_after = None
+        if not minute_limited:
+            hour_limited, hour_retry_after, _ = check_rate_limit(
+                identifier=client_id,
+                max_requests=self.requests_per_hour,
+                window_seconds=3600,
+                key_prefix="rate_limit:endpoint:hour",
+            )
+        if hour_limited:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Rate limit exceeded: {self.requests_per_hour} requests per hour",
-                headers={"Retry-After": "3600"},
+                headers={"Retry-After": str(hour_retry_after or 3600)},
             )
 
-        requests.append(current_time)
-        endpoint_counts[client_id] = requests
+    def _get_real_client_ip(self, request: Request) -> str:
+        remote_addr = request.client.host if request.client else None
+        if remote_addr and remote_addr in settings.TRUSTED_PROXIES:
+            forwarded = request.headers.get("X-Forwarded-For", "")
+            if forwarded:
+                return forwarded.split(",")[0].strip()
+        return remote_addr or "unknown"
 
- def _get_real_client_ip(self, request: Request) -> str:
-         remote_addr = request.client.host if request.client else None
-         if remote_addr and remote_addr in settings.TRUSTED_PROXIES:
-             forwarded = request.headers.get("X-Forwarded-For", "")
-             if forwarded:
-                 return forwarded.split(",")[0].strip()
-         return remote_addr or "unknown"
-
-     def _get_client_id(self, request: Request) -> str:
-         client_ip = self._get_real_client_ip(request)
-         return hashlib.sha256(client_ip.encode()).hexdigest()[:16]
-
-endpoint_counts: Dict[str, list] = defaultdict(list)
-
-
+    def _get_client_id(self, request: Request) -> str:
+        client_ip = self._get_real_client_ip(request)
+        auth_header = request.headers.get("Authorization", "")
+        token = auth_header[7:] if auth_header.startswith("Bearer ") else request.cookies.get("access_token")
+        if token:
+            return hashlib.sha256(f"{client_ip}:{token[:20]}".encode()).hexdigest()[:16]
+        return hashlib.sha256(client_ip.encode()).hexdigest()[:16]
 SEARCH_RATE_LIMIT = EndpointRateLimit(requests_per_minute=20, requests_per_hour=200)
 CHAT_RATE_LIMIT = EndpointRateLimit(requests_per_minute=10, requests_per_hour=100)
 UPLOAD_RATE_LIMIT = EndpointRateLimit(requests_per_minute=5, requests_per_hour=50)
+PASSWORD_RESET_RATE_LIMIT = EndpointRateLimit(requests_per_minute=3, requests_per_hour=10)
+AUTH_RATE_LIMIT = EndpointRateLimit(requests_per_minute=5, requests_per_hour=20)

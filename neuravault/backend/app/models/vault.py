@@ -3,7 +3,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 import uuid
 from datetime import datetime
-from ..core.database import Base
+from app.core.database import Base
 
 
 class Vault(Base):
@@ -36,6 +36,9 @@ class Vault(Base):
     )
     members = relationship(
         "VaultMember", back_populates="vault", cascade="all, delete-orphan"
+    )
+    search_metrics = relationship(
+        "SearchMetric", back_populates="vault", cascade="all, delete-orphan"
     )
 
     __table_args__ = (Index("idx_vaults_user_created", "user_id", "created_at"),)

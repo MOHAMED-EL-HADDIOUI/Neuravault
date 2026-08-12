@@ -11,7 +11,7 @@
   ],
   "host_permissions": [
     "http://localhost:3000/*",
-    "http://localhost:8000/*",
+    "http://localhost:5000/*",
     "https://neuravault.app/*",
     "https://api.neuravault.app/*"
   ],

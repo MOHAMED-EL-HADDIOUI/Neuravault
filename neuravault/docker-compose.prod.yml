@@ -6,6 +6,11 @@ services:
     image: pgvector/pgvector:pg16
     container_name: neuravault-postgres
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-neuravault}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
@@ -32,6 +37,9 @@ services:
     image: redis:7.2-alpine
     container_name: neuravault-redis
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes
     volumes:
       - redis_data:/data
@@ -52,6 +60,11 @@ services:
     image: minio/minio:latest
     container_name: neuravault-minio
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     environment:
       MINIO_ROOT_USER: ${MINIO_USER:-neuravault}
       MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:?Set MINIO_PASSWORD}
@@ -74,6 +87,11 @@ services:
     image: neuravault/backend:latest
     container_name: neuravault-backend
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     expose:
       - "8000"
     environment:
@@ -118,6 +136,11 @@ services:
     image: neuravault/backend:latest
     container_name: neuravault-celery-worker
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     command: celery -A app.workers.celery_app worker --loglevel=warning --concurrency=4
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-neuravault}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-neuravault}
@@ -148,7 +171,12 @@ services:
     image: neuravault/backend:latest
     container_name: neuravault-celery-beat
     restart: always
-    command: celery -A app.workers.celery_app beat --loglevel=info
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: celery -A app.workers.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-neuravault}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-neuravault}
       - REDIS_URL=redis://redis:6379/0
@@ -166,6 +194,11 @@ services:
     image: neuravault/frontend:latest
     container_name: neuravault-frontend
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     expose:
       - "3000"
     environment:
@@ -181,6 +214,9 @@ services:
     image: caddy:2-alpine
     container_name: neuravault-caddy
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     ports:
       - "80:80"
       - "443:443"

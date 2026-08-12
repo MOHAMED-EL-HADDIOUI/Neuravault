@@ -6,6 +6,7 @@ import { Users, Shield, Trash2, Loader2, Settings, Save } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import { getVaultMembers, inviteToVault, updateMemberRole, removeMember } from '@/lib/api';
 import PageWrapper from '@/components/PageWrapper';
+import { logger } from '@/lib/logger';
 
 export default function VaultSettingsPage() {
   const params = useParams();
@@ -25,7 +26,7 @@ export default function VaultSettingsPage() {
       const data = await getVaultMembers(vaultId);
       setMembers(data.members || []);
     } catch (err) {
-      console.error('Failed to load members:', err);
+      logger.error('Failed to load members', err, { vaultId });
     } finally {
       setLoading(false);
     }
@@ -58,7 +59,7 @@ export default function VaultSettingsPage() {
       await removeMember(vaultId, memberId);
       await loadMembers();
     } catch (err) {
-      console.error('Failed to remove member:', err);
+      logger.error('Failed to remove member', err, { vaultId, memberId });
     }
   }
 
@@ -67,7 +68,7 @@ export default function VaultSettingsPage() {
       await updateMemberRole(vaultId, memberId, role);
       await loadMembers();
     } catch (err) {
-      console.error('Failed to update role:', err);
+      logger.error('Failed to update role', err, { vaultId, memberId, newRole });
     }
   }
 

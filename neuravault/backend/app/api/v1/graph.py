@@ -3,12 +3,12 @@ from sqlalchemy.orm import Session
 from uuid import UUID
 from typing import Dict, Any, List
 
-from ...core.database import get_db
-from ...models.user import User
-from ...services.graph import GraphService
-from ...models.knowledge_edge import KnowledgeEdge
-from ...api.deps import require_vault_access
-from ..v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.user import User
+from app.services.graph import GraphService
+from app.models.knowledge_edge import KnowledgeEdge
+from app.api.deps import require_vault_access
+from app.api.v1.auth import get_current_user
 
 router = APIRouter(prefix="/graph", tags=["knowledge-graph"])
 

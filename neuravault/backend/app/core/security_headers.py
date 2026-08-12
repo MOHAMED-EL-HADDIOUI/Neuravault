@@ -11,13 +11,32 @@ from app.core.config import settings
 
 # Content Security Policy directives
 # SECURITY: All unsafe-inline/eval directives removed to prevent XSS
+# SECURITY: Specific subdomains only - no wildcards
+# SECURITY: Added Trusted Types for additional XSS protection
 CSP_DIRECTIVES = {
     'default-src': ["'self'"],
     'script-src': ["'self'"],
     'style-src': ["'self'"],
-    'img-src': ["'self'", 'data:', 'https:'],
-    'font-src': ["'self'"],
-    'connect-src': ["'self'", 'https://api.neuravault.app', 'https://*.googleapis.com'],
+    'img-src': [
+        "'self'",
+        'https://neuravault.app',
+        'https://api.neuravault.app',
+        'https://cdn.neuravault.app',
+        'https://storage.googleapis.com',
+        # SECURITY: Specific Google user content subdomains only (no wildcards)
+        'https://lh3.googleusercontent.com',  # Google profile pictures
+        'https://lh4.googleusercontent.com',
+        'https://lh5.googleusercontent.com',
+        'https://lh6.googleusercontent.com',
+    ],
+    'font-src': ["'self'", 'data:'],  # data: OK for fonts (base64 encoded fonts)
+    'connect-src': [
+        "'self'",
+        'https://api.neuravault.app',
+        'https://generativelanguage.googleapis.com',  # Gemini API
+        'https://oauth2.googleapis.com',  # Google OAuth
+        'https://accounts.google.com',  # Google OAuth
+    ],
     'frame-ancestors': ["'none'"],
     'base-uri': ["'self'"],
     'form-action': ["'self'"],
@@ -25,6 +44,9 @@ CSP_DIRECTIVES = {
     'frame-src': ["'none'"],
     'worker-src': ["'self'"],
     'upgrade-insecure-requests': [],
+    # Additional protections
+    'require-trusted-types-for': ["'script'"],  # Trusted Types API
+    'report-uri': ['/api/v1/csp-report'],  # CSP violation reporting
 }
 
 
@@ -70,21 +92,21 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if request.url.path in ['/health', '/', '/docs', '/openapi.json']:
             response = await call_next(request)
             return response
-        
- # SECURITY: Validate host header (prevent host header injection).
-     # Only enforce strict host allowlist when not behind a trusted proxy.
-     remote_addr = request.client.host if request.client else None
-     host = request.headers.get('host', '').split(':')[0]
-     if self.production:
-         if remote_addr not in settings.TRUSTED_PROXIES and host not in self.allowed_hosts:
-             from fastapi.responses import PlainTextResponse
-             return PlainTextResponse(
-                 "Invalid host",
-                 status_code=400,
-                 headers={'X-Frame-Options': 'DENY'}
-             )
 
-     response = await call_next(request)
+        # SECURITY: Validate host header (prevent host header injection).
+        # Only enforce strict host allowlist when not behind a trusted proxy.
+        remote_addr = request.client.host if request.client else None
+        host = request.headers.get('host', '').split(':')[0]
+        if self.production:
+            if remote_addr not in settings.TRUSTED_PROXIES and host not in self.allowed_hosts:
+                from fastapi.responses import PlainTextResponse
+                return PlainTextResponse(
+                    "Invalid host",
+                    status_code=400,
+                    headers={'X-Frame-Options': 'DENY'}
+                )
+
+        response = await call_next(request)
         
         # Prevent clickjacking
         response.headers["X-Frame-Options"] = "DENY"

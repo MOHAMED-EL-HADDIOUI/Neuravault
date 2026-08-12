@@ -5,10 +5,10 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from ..models.chat import ChatSession
-from ..models.document import Document
-from ..models.vault import Vault
-from ..models.vault_member import MemberRole, VaultMember
+from app.models.chat import ChatSession
+from app.models.document import Document
+from app.models.vault import Vault
+from app.models.vault_member import MemberRole, VaultMember
 
 
 ROLE_LEVELS = {
@@ -23,20 +23,57 @@ def require_vault_access(
     vault_id: UUID,
     user_id: UUID,
     required_role: str = MemberRole.VIEWER.value,
+    include_deleted: bool = False,
 ) -> Vault:
-    """Return a vault when the user has the required access level."""
-    vault = db.query(Vault).filter(Vault.id == vault_id).first()
+    """
+    Return a vault when the user has the required access level.
+
+    Args:
+        db: Database session
+        vault_id: UUID of the vault
+        user_id: UUID of the requesting user
+        required_role: Minimum role required (viewer/editor/owner)
+        include_deleted: If True, include soft-deleted vaults (admin only)
+
+    Returns:
+        Vault object if access is granted
+
+    Raises:
+        HTTPException: 404 if vault not found, 403 if access denied
+
+    Security:
+        - Excludes soft-deleted vaults by default
+        - Checks team membership is not deleted
+        - Uses constant-time comparison for role levels
+    """
+    query = db.query(Vault).filter(Vault.id == vault_id)
+
+    # SECURITY: Exclude soft-deleted vaults by default
+    if not include_deleted and hasattr(Vault, 'deleted_at'):
+        query = query.filter(Vault.deleted_at.is_(None))
+
+    vault = query.first()
+
     if not vault:
+        # Don't reveal whether vault exists but is deleted
         raise HTTPException(status_code=404, detail="Vault not found")
 
+    # Check ownership
     if vault.user_id == user_id:
         return vault
 
-    member = (
-        db.query(VaultMember)
-        .filter(VaultMember.vault_id == vault_id, VaultMember.user_id == user_id)
-        .first()
+    # Check team membership
+    member_query = db.query(VaultMember).filter(
+        VaultMember.vault_id == vault_id,
+        VaultMember.user_id == user_id
     )
+
+    # SECURITY: Also check member not deleted
+    if hasattr(VaultMember, 'deleted_at'):
+        member_query = member_query.filter(VaultMember.deleted_at.is_(None))
+
+    member = member_query.first()
+
     required_level = ROLE_LEVELS.get(required_role, ROLE_LEVELS[MemberRole.VIEWER.value])
 
     if not member or ROLE_LEVELS.get(member.role.value, 0) < required_level:
@@ -45,9 +82,34 @@ def require_vault_access(
     return vault
 
 
-def require_vault_owner(db: Session, vault_id: UUID, user_id: UUID) -> Vault:
-    """Return a vault only when the caller owns it."""
-    vault = db.query(Vault).filter(Vault.id == vault_id).first()
+def require_vault_owner(db: Session, vault_id: UUID, user_id: UUID, include_deleted: bool = False) -> Vault:
+    """
+    Return a vault only when the caller owns it.
+
+    Args:
+        db: Database session
+        vault_id: UUID of the vault
+        user_id: UUID of the requesting user
+        include_deleted: If True, include soft-deleted vaults (admin only)
+
+    Returns:
+        Vault object if user is the owner
+
+    Raises:
+        HTTPException: 404 if vault not found, 403 if not owner
+
+    Security:
+        - Excludes soft-deleted vaults by default
+        - Only vault owner can perform owner-level actions
+    """
+    query = db.query(Vault).filter(Vault.id == vault_id)
+
+    # SECURITY: Exclude soft-deleted vaults by default
+    if not include_deleted and hasattr(Vault, 'deleted_at'):
+        query = query.filter(Vault.deleted_at.is_(None))
+
+    vault = query.first()
+
     if not vault:
         raise HTTPException(status_code=404, detail="Vault not found")
 

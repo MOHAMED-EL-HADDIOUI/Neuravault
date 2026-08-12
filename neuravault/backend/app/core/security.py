@@ -6,6 +6,7 @@ import socket
 from urllib.parse import urlparse
 from typing import Set
 from fastapi import HTTPException
+import httpx
 
 # Blocked hosts that should never be accessed
 BLOCKED_HOSTS: Set[str] = {
@@ -45,6 +46,66 @@ BLOCKED_IP_RANGES = [
 ALLOWED_SCHEMES = {'http', 'https'}
 
 
+def _validate_resolved_hostname(hostname: str, blocked_networks) -> None:
+    if not hostname:
+        raise httpx.ConnectError("No hostname in request")
+
+    try:
+        resolved = socket.getaddrinfo(
+            hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM
+        )
+
+        for _, _, _, _, sockaddr in resolved:
+            try:
+                resolved_ip = ipaddress.ip_address(sockaddr[0])
+                for network in blocked_networks:
+                    if resolved_ip in network:
+                        raise httpx.ConnectError(
+                            f"Resolved IP {resolved_ip} is in blocked range {network}"
+                        )
+            except ValueError:
+                raise httpx.ConnectError(f"Invalid IP address: {sockaddr[0]}")
+    except socket.gaierror as e:
+        raise httpx.ConnectError(f"Cannot resolve hostname {hostname}: {e}")
+
+
+class SafeHTTPTransport(httpx.HTTPTransport):
+    """
+    Custom HTTP transport that re-validates resolved IPs before making requests.
+
+    Security: Prevents DNS rebinding attacks by checking resolved IPs
+    against blocked ranges immediately before connection.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.blocked_networks = BLOCKED_IP_RANGES
+
+    def handle_request(self, request):
+        """
+        Validate resolved IP before making request.
+
+        Raises:
+            httpx.ConnectError: If resolved IP is in blocked range
+        """
+        _validate_resolved_hostname(request.url.host, self.blocked_networks)
+        return super().handle_request(request)
+
+
+class SafeAsyncHTTPTransport(httpx.AsyncHTTPTransport):
+    """
+    Async transport that re-validates resolved IPs before opening a connection.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.blocked_networks = BLOCKED_IP_RANGES
+
+    async def handle_async_request(self, request):
+        _validate_resolved_hostname(request.url.host, self.blocked_networks)
+        return await super().handle_async_request(request)
+
+
 def validate_url(url: str, allow_internal: bool = False) -> bool:
     """
     Validate URL to prevent SSRF attacks.
@@ -73,6 +134,12 @@ def validate_url(url: str, allow_internal: bool = False) -> bool:
         hostname = parsed.hostname
         if not hostname:
             raise HTTPException(status_code=400, detail="URL must have a hostname")
+
+        if parsed.username or parsed.password:
+            raise HTTPException(
+                status_code=400,
+                detail="URLs with embedded credentials are not allowed",
+            )
 
         hostname_lower = hostname.lower()
 
@@ -132,8 +199,8 @@ def validate_url(url: str, allow_internal: bool = False) -> bool:
 
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid URL: {str(e)}")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid URL") from exc
 
 
 def sanitize_user_input(text: str, max_length: int = 1000) -> str:

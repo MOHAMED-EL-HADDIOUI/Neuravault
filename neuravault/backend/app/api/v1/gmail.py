@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 from typing import List, Optional
 from uuid import UUID
@@ -16,6 +17,7 @@ from app.services import gmail as gmail_service
 from app.services.auth import create_signed_state_token, decode_signed_state_token
 
 router = APIRouter(prefix="/gmail", tags=["gmail"])
+logger = logging.getLogger(__name__)
 
 GMAIL_STATE_TOKEN_TYPE = "gmail_oauth_state"
 
@@ -56,7 +58,14 @@ async def gmail_callback(
 ):
     """OAuth callback handler for Gmail authentication."""
     if error:
-        raise HTTPException(status_code=400, detail=f"Gmail auth error: {error}")
+        logger.warning(
+            "gmail_oauth_callback_error",
+            extra={"provider_error": error},
+        )
+        raise HTTPException(
+            status_code=400,
+            detail="Gmail authentication was cancelled or failed",
+        )
 
     if not state:
         raise HTTPException(status_code=400, detail="Missing state parameter")
@@ -71,8 +80,13 @@ async def gmail_callback(
 
     token_data = await gmail_service.exchange_code_for_tokens(code)
     if not token_data:
+        logger.warning(
+            "gmail_oauth_token_exchange_failed",
+            extra={"user_id": str(user.id)},
+        )
         raise HTTPException(
-            status_code=400, detail="Failed to exchange code for tokens"
+            status_code=400,
+            detail="Failed to complete Gmail authentication",
         )
 
     gmail_service.save_gmail_token(db, user, token_data)

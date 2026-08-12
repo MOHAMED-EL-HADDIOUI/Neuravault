@@ -3,13 +3,13 @@ from sqlalchemy.orm import Session
 from typing import List, Dict, Any
 from uuid import UUID
 
-from ...core.database import get_db
-from ...models.user import User
-from ...models.vault import Vault
-from ...models.document import Document, DocumentStatus
-from ...models.chunk import Chunk
-from ...models.vault_member import VaultMember, MemberRole
-from ...api.v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.user import User
+from app.models.vault import Vault
+from app.models.document import Document, DocumentStatus
+from app.models.chunk import Chunk
+from app.models.vault_member import VaultMember, MemberRole
+from app.api.v1.auth import get_current_user
 
 router = APIRouter(prefix="/team", tags=["team"])
 

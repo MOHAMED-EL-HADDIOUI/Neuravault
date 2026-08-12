@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { getCurrentUser, logout, type User as CurrentUser } from '@/lib/api';
 import { useAppStore } from '@/lib/store';
 import { ThemeToggle } from './ThemeToggle';
 import {
@@ -32,18 +33,14 @@ export default function AppHeader({
   const currentVault = useAppStore((state) => state.currentVault);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
-  const [user, setUser] = useState<{ name?: string; email: string; avatar_url?: string } | null>(null);
+  const [user, setUser] = useState<CurrentUser | null>(null);
 
   useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
+    setUser(getCurrentUser());
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+  const handleLogout = async () => {
+    await logout();
     router.push('/login');
   };
 

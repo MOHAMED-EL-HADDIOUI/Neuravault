@@ -1,102 +1,19 @@
-# AGENTS.md
+# Repository Guidelines
 
-This file provides guidance to agents when working with code in this repository.
+## Project Structure & Module Organization
+Application code lives under `neuravault/`. The backend is in `neuravault/backend/app` with routers in `api/v1`, shared runtime code in `core`, models in `models`, services in `services`, and Celery jobs in `workers`. Backend tests live in `neuravault/backend/tests`. The Next.js app is in `neuravault/frontend/src`, with route folders in `src/app`, UI in `src/components`, hooks in `src/hooks`, and test helpers in `src/test`. End-to-end tests live in `neuravault/frontend/e2e`. Infra files sit at the repo root: `docker-compose*.yml`, `k8s/`, `monitoring/`, `scripts/`, `docs/`, and load tests in `tests/load/`.
 
-## Non-Obvious Build Commands
+## Build, Test, and Development Commands
+Use `docker-compose up -d` from the repo root for the full stack. For backend-only work: `cd neuravault/backend && pip install -r requirements.txt && alembic upgrade head && uvicorn app.main:app --reload --port 5000`. Start workers with `celery -A app.workers.celery_app worker --loglevel=info` and `celery -A app.workers.celery_app beat --loglevel=info`. For frontend work: `cd neuravault/frontend && npm ci --legacy-peer-deps && npm run dev`. Quality checks: `npm run lint`, `npm run build`, `npm run test -- --run`, `npm run test:e2e`, and `cd neuravault/backend && pytest`.
 
-### Frontend
-```bash
-cd neuravault/frontend
-npm install --legacy-peer-deps  # Required due to React 19 peer deps
-npm run test path/to/test.ts --run  # Single test file
-```
+## Coding Style & Naming Conventions
+Python uses 4-space indentation, snake_case modules, and `test_*.py` naming. Keep FastAPI concerns in the existing backend layers instead of mixing routers, models, and services. Frontend code is TypeScript with `strict` mode enabled; use the `@/` alias, PascalCase for React components such as `AppHeader.tsx`, and colocated `*.test.tsx` or `*.spec.tsx` files. Lint frontend changes with ESLint (`next/core-web-vitals`); use `ruff check neuravault/backend/app` when touching backend Python.
 
-### Backend
-```bash
-cd neuravault/backend
-pytest asyncio_mode = auto  # Already configured in pytest.ini
-ruff check app/  # Linter for Python
-pip install python-magic  # Required for file type detection
-```
+## Testing Guidelines
+Backend tests use Pytest with coverage reporting and a local fail-under threshold of `70%` in `neuravault/backend/pytest.ini`. Frontend unit tests use Vitest and match `src/**/*.{test,spec}.{js,jsx,ts,tsx}`. Browser flows use Playwright in `neuravault/frontend/e2e`; run them for auth, dashboard, vault, or upload changes. Use `tests/load/*.js` for performance-oriented work.
 
-## Non-Obvious Patterns
+## Commit & Pull Request Guidelines
+History is sparse but uses short, imperative subjects and conventional prefixes when relevant, for example `chore: clean up and organize project`. Keep commits focused and scoped to one concern. PRs should include a concise summary, linked issue or task, migration or env-var notes, screenshots for UI changes, and the exact verification commands you ran.
 
-### Embedding Service (Dual SDK Support)
-The embedding service (`app/services/embedding.py`) auto-detects and supports **both** Google SDKs:
-- Legacy: `google-generativeai`
-- New: `google.genai`
-
-Either package works; the service detects which is installed. **Do not add both to requirements.txt.**
-
-### Embedding Dimensions (768)
-All embeddings use **768 dimensions** (`text-embedding-004`). This is configured in `EMBEDDING_DIMENSION`. Mismatch causes pgvector index errors.
-
-### pgvector Search
-- Uses cosine similarity with `<=>` operator
-- Results filtered at **0.5 similarity threshold** minimum
-- HNSW index configured in `init.sql`
-
-### Chunking Parameters
-Sentence-aware sliding window: **512 tokens**, **50% overlap** (configured in `chunking.py`).
-
-### JWT Authentication
-Token stored in **HttpOnly cookies** (not localStorage). API client uses `credentials: 'include'` for all requests. Use `getAuthHeaders()` from `lib/api.ts`.
-
-### Celery Workers
-Document ingestion runs async via Celery. Ensure Redis is running or embeddings fail silently.
-
-## Architecture Notes
-
-- `neuravault/` subdirectory contains all app code
-- 20 API routers in `app/api/v1/` (auth, vaults, documents, search, chat, graph, tags, etc.)
-- JWT auth with role-based vault access via `require_vault_access()` in `deps.py`
-
-## Security Hardening (Implemented)
-
-### Authentication Security
-- JWT tokens stored in **HttpOnly cookies** (XSS resistant)
-- CSRF tokens for state-changing operations
-- Rate limiting on auth endpoints (5 attempts/5 min)
-- Secure cookie settings (SameSite, Secure flag in production)
-
-### SSRF Protection
-- URL validation in `app/core/security.py` prevents requests to:
-  - Private IP ranges (10.x, 172.16.x, 192.168.x)
-  - Localhost and link-local addresses
-  - Cloud metadata endpoints (169.254.169.254)
-- Used in `ingestion.py`, `webclip.py`, and `documents.py`
-
-### SQL Injection Prevention
-- All search queries use parameterized SQL in `search.py`
-- Whitelist validation for source_type filters
-- Date format validation for date filters
-
-### Prompt Injection Protection
-- User input sanitized in `app/core/security.py`
-- Prompt injection patterns detected and redacted in `prompts.py`
-- Clear instruction separation in RAG prompts
-
-### Security Headers
-- `SecurityHeadersMiddleware` in `app/core/security_headers.py` adds:
-  - X-Frame-Options: DENY
-  - X-Content-Type-Options: nosniff
-  - Content-Security-Policy
-  - Referrer-Policy
-  - Permissions-Policy
-  - HSTS (production only)
-
-### File Upload Security
-- MIME type validation using `python-magic` (magic bytes)
-- File size limits (50MB max)
-- Safe filename generation (hash-based)
-- Path traversal prevention
-
-### Configuration Hardening
-- DEBUG mode cannot be True in production (`config.py`)
-- JWT secret minimum length enforced (32 chars)
-- Environment-specific CORS origins
-
-### Exception Handling
-- Global exception handler prevents information disclosure
-- Debug mode only shows tracebacks when `DEBUG=True`
-- Production returns generic error messages
+## Security & Configuration Tips
+Copy `.env.example` before running locally and never commit populated `.env` files. This repo relies on secrets such as `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `GOOGLE_API_KEY`, and MinIO or monitoring credentials; Docker Compose fails fast when required values are missing.

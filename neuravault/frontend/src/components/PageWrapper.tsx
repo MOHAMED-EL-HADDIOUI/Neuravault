@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { getCurrentUser, logout, type User as CurrentUser } from '@/lib/api';
 import { useAppStore } from '@/lib/store';
 import { ThemeToggle } from './ThemeToggle';
 import {
@@ -45,21 +46,17 @@ export default function PageWrapper({
   const pathname = usePathname();
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
-  const [user, setUser] = useState<{ name?: string; email: string; avatar_url?: string } | null>(null);
+  const [user, setUser] = useState<CurrentUser | null>(null);
 
   const currentVault = useAppStore((state) => state.currentVault);
   const setCurrentVault = useAppStore((state) => state.setCurrentVault);
 
   useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
+    setUser(getCurrentUser());
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+  const handleLogout = async () => {
+    await logout();
     setCurrentVault(null);
     router.push('/login');
   };
@@ -255,7 +252,7 @@ export default function PageWrapper({
       )}
 
       {/* Main Content */}
-      <main className={`${fullWidth ? 'w-full' : 'max-w-7xl mx-auto'} px-4 sm:px-6 lg:px-8 py-8 flex-1`}>
+      <main id="main-content" className={`${fullWidth ? 'w-full' : 'max-w-7xl mx-auto'} px-4 sm:px-6 lg:px-8 py-8 flex-1`}>
         {showSidebar ? (
           <div className="flex gap-8">
             <div className="flex-1 min-w-0">{children}</div>
@@ -302,4 +299,3 @@ function MobileNavLink({ href, isActive, icon, children }: { href: string; isAct
     </Link>
   );
 }
-

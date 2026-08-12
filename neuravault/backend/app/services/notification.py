@@ -1,8 +1,8 @@
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
-from ..models.document import Document, DocumentStatus
-from ..models.chunk import Chunk
+from app.models.document import Document, DocumentStatus
+from app.models.chunk import Chunk
 
 
 class NotificationService:
@@ -206,8 +206,8 @@ class NotificationService:
         self, user_id: str, period_start: datetime, period_end: datetime
     ) -> Dict[str, int]:
         """Get weekly statistics for digest email."""
-        from ..models.vault import Vault
-        from ..models.chat import ChatSession
+        from app.models.vault import Vault
+        from app.models.chat import ChatSession
 
         vault_ids = [
             v.id for v in self.db.query(Vault).filter(Vault.user_id == user_id).all()
@@ -277,8 +277,8 @@ class NotificationService:
 
     def get_top_tags(self, user_id: str, limit: int = 10) -> list:
         """Get top tags by usage."""
-        from ..models.tag import Tag, DocumentTag
-        from ..models.vault import Vault
+        from app.models.tag import Tag, DocumentTag
+        from app.models.vault import Vault
         from sqlalchemy import func
 
         vault_ids = [
@@ -302,7 +302,7 @@ class NotificationService:
         self, user_id: str, period_start: datetime, period_end: datetime
     ) -> list:
         """Get AI-generated insights for the period."""
-        from ..models.vault import Vault
+        from app.models.vault import Vault
 
         vault_ids = [
             v.id for v in self.db.query(Vault).filter(Vault.user_id == user_id).all()
@@ -354,7 +354,7 @@ class NotificationService:
 
     def get_forgotten_notes(self, user_id: str, days_threshold: int = 14) -> list:
         """Get documents not accessed in a while."""
-        from ..models.vault import Vault
+        from app.models.vault import Vault
 
         vault_ids = [
             v.id for v in self.db.query(Vault).filter(Vault.user_id == user_id).all()
@@ -386,8 +386,8 @@ class NotificationService:
 
     def get_monthly_stats(self, user_id: str, month: int, year: int) -> Dict[str, Any]:
         """Get monthly statistics for digest email."""
-        from ..models.vault import Vault
-        from ..models.chat import ChatSession
+        from app.models.vault import Vault
+        from app.models.chat import ChatSession
 
         start_date = datetime(year, month, 1)
         if month == 12:
@@ -441,8 +441,8 @@ class NotificationService:
 
     def get_top_topics(self, user_id: str, month: int, year: int) -> list:
         """Get top research topics for the month."""
-        from ..models.tag import Tag, DocumentTag
-        from ..models.vault import Vault
+        from app.models.tag import Tag, DocumentTag
+        from app.models.vault import Vault
         from sqlalchemy import func
 
         start_date = datetime(year, month, 1)
@@ -483,7 +483,7 @@ class NotificationService:
 
     def get_activity_timeline(self, user_id: str, month: int, year: int) -> list:
         """Get activity timeline for the month."""
-        from ..models.vault import Vault
+        from app.models.vault import Vault
 
         start_date = datetime(year, month, 1)
         if month == 12:
@@ -525,7 +525,7 @@ class NotificationService:
         self, user_id: str, month: int, year: int
     ) -> Optional[Dict[str, str]]:
         """Get achievement for the month."""
-        from ..models.vault import Vault
+        from app.models.vault import Vault
 
         start_date = datetime(year, month, 1)
         if month == 12:

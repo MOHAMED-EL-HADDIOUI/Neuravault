@@ -10,8 +10,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
 
-from ..models.chunk import Chunk
-from ..models.document import Document, DocumentStatus
+from app.models.chunk import Chunk
+from app.models.document import Document, DocumentStatus
 from .embedding import embedding_service
 
 
@@ -127,6 +127,7 @@ class SearchService:
 
         # Step 3: Execute query using pgvector cosine similarity with parameterized SQL
         # The embedding string is already validated as it's generated internally
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text - pgvector <=> operator requires raw SQL; all values are bound parameters and clauses are built from validated input only
         sql = text(f"""
             SELECT
                 c.id as chunk_id,

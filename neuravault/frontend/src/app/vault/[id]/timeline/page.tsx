@@ -9,6 +9,7 @@ import {
 import { getTopicTimeline, getTopicDrift, TimelineData } from '@/lib/api';
 import { useAppStore } from '@/lib/store';
 import PageWrapper from '@/components/PageWrapper';
+import { logger } from '@/lib/logger';
 
 export default function TimelinePage() {
   const params = useParams();
@@ -39,7 +40,7 @@ export default function TimelinePage() {
       setTimelineData(timeline);
       setDriftData(drift);
     } catch (err) {
-      console.error('Failed to load timeline:', err);
+      logger.error('Failed to load timeline', err, { vaultId });
       setError('Failed to load timeline data. Please try again.');
     } finally {
       setIsLoading(false);

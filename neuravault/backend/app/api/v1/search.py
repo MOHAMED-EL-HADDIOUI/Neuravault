@@ -1,72 +1,57 @@
-from fastapi import APIRouter, Depends, Body, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from uuid import UUID
-from typing import List, Optional, Dict, Any
 
-from ...api.deps import require_vault_access
-from ...api.v1.auth import get_current_user
-from ...core.database import get_db
-from ...models.user import User
-from ...services.search import SearchService
+from app.api.deps import require_vault_access
+from app.api.v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.user import User
+from app.services.search import SearchService
+from app.schemas.search import SearchRequest, SearchResponse, SearchResultItem
 
 router = APIRouter(prefix="/search", tags=["search"])
 
-@router.post("")
+@router.post("", response_model=SearchResponse)
 async def semantic_search(
-    request: Dict[str, Any] = Body(...),
+    request: SearchRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
-    Perform semantic search across a vault.
+    Perform semantic search across a vault with full request validation.
 
-    Request body:
-    {
-        "query": "machine learning transformers",
-        "vault_id": "uuid",
-        "top_k": 10,
-        "filters": {
-            "source_type": ["pdf", "note"],
-            "date_from": "2024-01-01",
-            "tags": ["research"]
-        }
-    }
-
-    Response:
-    {
-        "results": [
-            {
-                "chunk_id": "uuid",
-                "document_id": "uuid",
-                "document_title": "Attention Is All You Need",
-                "content": "...matched passage...",
-                "score": 0.923,
-                "metadata": {"page": 4}
-            }
-        ],
-        "total": 47
-    }
+    The search uses Gemini Embedding 2 for semantic similarity matching.
+    Results are ranked by cosine similarity and filtered based on provided criteria.
     """
-    query = request.get("query")
-    vault_id = request.get("vault_id")
-    top_k = request.get("top_k", 10)
-    filters = request.get("filters")
+    # Validate vault access
+    require_vault_access(db, UUID(request.vault_id), current_user.id)
 
-    if not query or not vault_id:
-        raise HTTPException(status_code=400, detail="query and vault_id are required")
-
-    require_vault_access(db, UUID(str(vault_id)), current_user.id)
-
+    # Perform search
     search_service = SearchService(db)
     results = await search_service.search(
-        query=query,
-        vault_id=vault_id,
-        top_k=top_k,
-        filters=filters
+        query=request.query,
+        vault_id=request.vault_id,
+        top_k=request.top_k,
+        filters=request.filters.model_dump() if request.filters else None
     )
 
-    return {
-        "results": results,
-        "total": len(results),
-        "query": query
-    }
+    # Convert to response model
+    result_items = [
+        SearchResultItem(
+            chunk_id=r.get("chunk_id", ""),
+            document_id=r.get("document_id", ""),
+            document_title=r.get("document_title", "Untitled"),
+            content=r.get("content", ""),
+            source_type=r.get("source_type", "unknown"),
+            similarity=r.get("similarity", 0.0),
+            metadata=r.get("metadata", {})
+        )
+        for r in results
+    ]
+
+    return SearchResponse(
+        results=result_items,
+        total=len(result_items),
+        query=request.query,
+        filters_applied=request.filters
+    )

@@ -2,12 +2,12 @@ from celery import Celery
 from celery.schedules import crontab
 from kombu import Queue
 
-from ..core.config import settings
+from app.core.config import settings
 
 celery_app = Celery(
     "neuravault",
-    broker=settings.REDIS_URL,
-    backend=settings.REDIS_URL,
+    broker=settings.REDIS_CONNECTION_URL,
+    backend=settings.REDIS_CONNECTION_URL,
     include=["app.workers.tasks"],
 )
 

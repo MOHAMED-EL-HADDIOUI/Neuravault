@@ -14,7 +14,7 @@ from sqlalchemy.orm import relationship
 import uuid
 from datetime import datetime
 import enum
-from ..core.database import Base
+from app.core.database import Base
 
 
 class DocumentStatus(enum.Enum):
@@ -54,10 +54,12 @@ class Document(Base):
         index=True,
     )
     title = Column(String(500), index=True)
+    filename = Column(String(500))
     source_type = Column(SQLEnum(SourceType), default=SourceType.PDF, index=True)
     source_url = Column(Text)
     file_path = Column(Text)
     raw_text = Column(Text)
+    content_hash = Column(String(64), index=True)  # SHA-256 hash for duplicate detection
     language = Column(String(10), default="en")
     word_count = Column(Integer, default=0)
     status = Column(SQLEnum(DocumentStatus), default=DocumentStatus.PENDING, index=True)

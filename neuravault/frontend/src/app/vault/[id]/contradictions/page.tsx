@@ -19,6 +19,7 @@ import {
   ArrowRight,
   Undo2,
 } from 'lucide-react';
+import { logger } from '@/lib/logger';
 
 type SeverityFilter = 'all' | 'high' | 'medium' | 'low';
 
@@ -84,7 +85,7 @@ export default function ContradictionsPage() {
       setContradictions(response.contradictions || []);
       setResolutions(loadResolutions(vaultId));
     } catch (err) {
-      console.error('Failed to load contradictions:', err);
+      logger.error('Failed to load contradictions', err, { vaultId });
       setError('Failed to load contradictions. Please try again.');
     } finally {
       setIsLoading(false);

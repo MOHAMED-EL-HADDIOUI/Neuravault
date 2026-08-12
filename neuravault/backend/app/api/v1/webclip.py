@@ -8,27 +8,30 @@ Security measures:
 - HTML sanitization
 - Rate limiting
 """
-from fastapi import APIRouter, Depends, HTTPException, Body, Query
-from sqlalchemy.orm import Session
+from datetime import datetime
+import re
+import uuid
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, HttpUrl, Field
+from urllib.parse import urlparse
 from uuid import UUID
+
 import httpx
 from bs4 import BeautifulSoup
-from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
-from ...core.database import get_db
-from ...core.config import settings
-from ...models.user import User
-from ...models.document import Document, SourceType, DocumentStatus
-from ...api.v1.auth import get_current_user
-from app.core.security import validate_url, sanitize_html
+from app.core.database import get_db
+from app.models.user import User
+from app.models.document import Document, SourceType, DocumentStatus
+from app.api.v1.auth import get_current_user
+from app.core.security import SafeAsyncHTTPTransport, validate_url, sanitize_html
+from app.core.timeouts import create_async_client
 
 router = APIRouter(prefix="/webclip", tags=["webclip"])
 
 # Security constants
 MAX_CONTENT_SIZE = 500 * 1024  # 500KB
-REQUEST_TIMEOUT = 30.0
 
 
 class WebClipCreate(BaseModel):
@@ -51,6 +54,22 @@ class WebClipResponse(BaseModel):
     message: str
 
 
+def validate_webclip_url(url: str) -> None:
+    """Validate URL format and SSRF protections before any fetch."""
+    try:
+        parsed = urlparse(url)
+        if not parsed.scheme or not parsed.netloc:
+            raise HTTPException(status_code=400, detail="Invalid URL format")
+        if parsed.scheme not in ("http", "https"):
+            raise HTTPException(status_code=400, detail="URL must use http or https")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid URL") from exc
+
+    validate_url(url)
+
+
 async def extract_webpage_content(
     url: str, 
     selected_text: Optional[str] = None,
@@ -66,17 +85,20 @@ async def extract_webpage_content(
     - HTML sanitization
     """
     # SECURITY: Validate URL before fetching
-    validate_url(url)
+    validate_webclip_url(url)
     
     try:
-        async with httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT, 
-            follow_redirects=True,
+        async with create_async_client(
+            timeout="default",
+            follow_redirects=False,
+            transport=SafeAsyncHTTPTransport(),
             headers={
                 "User-Agent": "Neuravault/1.0 (Web Clip Bot; https://neuravault.app)"
             }
         ) as client:
             response = await client.get(url)
+            if response.is_redirect:
+                raise HTTPException(status_code=400, detail="Redirecting URLs are not allowed")
             response.raise_for_status()
             
             # SECURITY: Limit content size
@@ -139,15 +161,20 @@ async def extract_webpage_content(
                 "scraped_at": datetime.utcnow().isoformat(),
             }
 
-    except httpx.TimeoutException:
-        raise HTTPException(status_code=504, detail="Request to URL timed out")
+    except HTTPException:
+        raise
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="Request to URL timed out") from exc
     except httpx.HTTPStatusError as e:
         raise HTTPException(
             status_code=502, 
-            detail=f"Failed to fetch URL: HTTP {e.response.status_code}"
-        )
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to fetch URL: {str(e)}")
+            detail="Failed to fetch URL"
+        ) from e
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Blocked or unreachable URL",
+        ) from exc
 
 
 @router.post("", response_model=WebClipResponse)
@@ -164,23 +191,12 @@ async def create_webclip(
     - Content sanitized
     - Rate limited
     """
-    from ...api.deps import require_vault_access
+    from app.api.deps import require_vault_access
     
     # Check vault access
     require_vault_access(db, clip.vault_id, current_user.id, required_role="editor")
-    
-    # SECURITY: Basic URL validation before extraction
-    from urllib.parse import urlparse
-    try:
-        parsed = urlparse(clip.url)
-        if not parsed.scheme or not parsed.netloc:
-            raise HTTPException(status_code=400, detail="Invalid URL format")
-        if parsed.scheme not in ('http', 'https'):
-            raise HTTPException(status_code=400, detail="URL must use http or https")
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid URL")
+
+    validate_webclip_url(clip.url)
     
     # Extract content with security controls
     content_data = await extract_webpage_content(
@@ -221,7 +237,7 @@ async def create_webclip(
     db.refresh(document)
     
     # Process document (in production, this should be a Celery task)
-    from ...services.ingestion import IngestionService
+    from app.services.ingestion import IngestionService
     ingestion_service = IngestionService(db)
     await ingestion_service.process_document(document)
     
@@ -243,26 +259,9 @@ async def preview_webclip(
     Preview web clip content without saving.
     Useful for users to see extracted content before creating.
     """
-    # SECURITY: URL format + SSRF blocklist validation (defense-in-depth).
-    # Validates against the full blocklist (private IPs, cloud metadata,
-    # localhost) at the endpoint level before extract_webpage_content().
-    # extract_webpage_content() also calls validate_url() internally.
- from urllib.parse import urlparse
- try:
-     parsed = urlparse(url)
-     if not parsed.scheme or not parsed.netloc:
-         raise HTTPException(status_code=400, detail="Invalid URL format")
-     if parsed.scheme not in ("http", "https"):
-         raise HTTPException(status_code=400, detail="URL must use http or https")
- except HTTPException:
-     raise
- except Exception:
-     raise HTTPException(status_code=400, detail="Invalid URL")
+    validate_webclip_url(url)
 
-    # SSRF blocklist validation before fetching
-    validate_url(url)
-
-content_data = await extract_webpage_content(url=url, is_full_page=True)
+    content_data = await extract_webpage_content(url=url, is_full_page=True)
     
     return {
         "title": content_data["title"],
@@ -271,8 +270,3 @@ content_data = await extract_webpage_content(url=url, is_full_page=True)
         "url": url,
         "content_length": len(content_data["content"]),
     }
-
-
-# Import re for regex patterns
-import re
-import uuid

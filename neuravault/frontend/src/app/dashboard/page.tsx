@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAppStore } from '@/lib/store';
 import {
-  listDocuments, uploadDocument, createVault, getAccessibleVaults,
-  getNotifications, getKnowledgeGraph, getTeamActivity, gmailGetStatus
+  listDocuments, uploadDocument, createVault, getDashboardSummary,
+  getNotifications, getCurrentUser, gmailGetStatus,
+  logout as apiLogout
 } from '@/lib/api';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import {
@@ -17,6 +18,7 @@ import {
   Loader2, SearchSlash, BookOpen, Layers, Inbox, CheckCircle2, XCircle,
   Clock3, Link2, RefreshCw
 } from 'lucide-react';
+import { logger } from '@/lib/logger';
 
 interface VaultWithStats {
   id: string;
@@ -33,7 +35,7 @@ interface VaultWithStats {
 
 interface ActivityItem {
   id: string;
-  type: 'document_uploaded' | 'document_processed' | 'member_joined' | 'tag_created' | 'note_created' | 'webclip_added' | 'email_ingested';
+  type: string;
   title: string;
   description: string;
   vault_name: string;
@@ -67,6 +69,7 @@ export default function DashboardPage() {
   const [newVaultName, setNewVaultName] = useState('');
   const [newVaultDescription, setNewVaultDescription] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [createVaultError, setCreateVaultError] = useState('');
   const [gmailConnected, setGmailConnected] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
@@ -74,69 +77,55 @@ export default function DashboardPage() {
   const setCurrentVault = useAppStore((state) => state.setCurrentVault);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    const userStr = localStorage.getItem('user');
-
-    if (!token || !userStr) {
+    const user = getCurrentUser();
+    if (!user) {
       router.push('/login');
       return;
     }
 
-    const user = JSON.parse(userStr);
     setUserId(user.id);
 
     async function loadDashboardData() {
       try {
         setIsLoading(true);
 
-        const accessibleVaults = await getAccessibleVaults();
+        const savedSearches = localStorage.getItem('recent_searches');
+        const [dashboardSummary, gmailStatus] = await Promise.all([
+          getDashboardSummary(),
+          gmailGetStatus().catch(() => ({ connected: false, email: null })),
+        ]);
 
-        const vaultsWithStats = await Promise.all(
-          accessibleVaults.map(async (vaultAccess: any) => {
-            try {
-              const [docs, graph, teamActivity] = await Promise.all([
-                listDocuments(vaultAccess.vault_id).catch(() => []),
-                getKnowledgeGraph(vaultAccess.vault_id).catch(() => ({ nodes: [], links: [] })),
-                getTeamActivity(vaultAccess.vault_id, 7).catch(() => null)
-              ]);
-
-              return {
-                id: vaultAccess.vault_id,
-                name: vaultAccess.vault_name,
-                is_shared: !vaultAccess.is_owner,
-                role: vaultAccess.role,
-                document_count: docs.length || 0,
-                member_count: graph.nodes?.length || 1,
-                topic_count: teamActivity?.topics?.length || 0,
-                last_activity: teamActivity?.periods?.[0]?.end_date || new Date().toISOString()
-              };
-            } catch (e) {
-              return {
-                id: vaultAccess.vault_id,
-                name: vaultAccess.vault_name,
-                is_shared: !vaultAccess.is_owner,
-                role: vaultAccess.role,
-                document_count: 0,
-                member_count: 1,
-                topic_count: 0,
-                last_activity: new Date().toISOString()
-              };
-            }
-          })
-        );
+        const vaultsWithStats = dashboardSummary.vaults.map((vaultAccess) => ({
+          id: vaultAccess.vault_id,
+          name: vaultAccess.vault_name,
+          description: vaultAccess.description ?? undefined,
+          is_shared: vaultAccess.is_shared,
+          role: vaultAccess.role,
+          document_count: vaultAccess.document_count ?? 0,
+          member_count: vaultAccess.member_count ?? 1,
+          topic_count: 0,
+          created_at: vaultAccess.created_at ?? undefined,
+          last_activity:
+            vaultAccess.last_activity ??
+            vaultAccess.created_at ??
+            new Date().toISOString(),
+        }));
 
         setVaults(vaultsWithStats);
-
-        const totalDocs = vaultsWithStats.reduce((sum, v) => sum + v.document_count, 0);
-        const totalMembers = new Set(vaultsWithStats.map(v => v.id)).size;
+        setActivities(
+          (dashboardSummary.recent_activity || []).map((activity) => ({
+            ...activity,
+            timestamp: activity.timestamp || new Date().toISOString(),
+          }))
+        );
 
         setStats({
-          totalVaults: vaultsWithStats.length,
-          totalDocuments: totalDocs,
-          storageUsed: `${(totalDocs * 2.5).toFixed(1)} MB`,
-          activeMembers: totalMembers,
-          pendingTasks: vaultsWithStats.filter(v => v.role === 'owner').length,
-          contradictions: 0
+          totalVaults: dashboardSummary.stats.total_vaults || vaultsWithStats.length,
+          totalDocuments: dashboardSummary.stats.total_documents || 0,
+          storageUsed: `${(dashboardSummary.stats.storage_used_mb || 0).toFixed(1)} MB`,
+          activeMembers: dashboardSummary.stats.active_members || 0,
+          pendingTasks: dashboardSummary.stats.pending_tasks || 0,
+          contradictions: dashboardSummary.stats.contradictions || 0
         });
 
         if (vaultsWithStats.length > 0) {
@@ -149,22 +138,18 @@ export default function DashboardPage() {
           } catch (e) {
             // Notifications might not be available
           }
+        } else {
+          setNotifications({ unread: 0, items: [] });
         }
 
-        try {
-          const gmailStatus = await gmailGetStatus();
-          setGmailConnected(gmailStatus.connected);
-        } catch (e) {
-          setGmailConnected(false);
-        }
+        setGmailConnected(gmailStatus.connected);
 
-        const savedSearches = localStorage.getItem('recent_searches');
         if (savedSearches) {
           setRecentSearches(JSON.parse(savedSearches).slice(0, 5));
         }
 
       } catch (error) {
-        console.error('Failed to load dashboard:', error);
+        logger.error('Failed to load dashboard', error);
       } finally {
         setIsLoading(false);
       }
@@ -177,6 +162,7 @@ export default function DashboardPage() {
     if (!newVaultName.trim()) return;
 
     setIsCreating(true);
+    setCreateVaultError('');
     try {
       const vault = await createVault(newVaultName, newVaultDescription || undefined);
       const newVaultWithStats: VaultWithStats = {
@@ -188,14 +174,14 @@ export default function DashboardPage() {
         is_shared: false,
         role: 'owner'
       };
-      setVaults([newVaultWithStats, ...vaults]);
+      setVaults((prev) => [newVaultWithStats, ...prev]);
       setStats(prev => ({ ...prev, totalVaults: prev.totalVaults + 1 }));
       setShowCreateVaultModal(false);
       setNewVaultName('');
       setNewVaultDescription('');
     } catch (error) {
-      console.error('Failed to create vault:', error);
-      alert('Failed to create vault. Please try again.');
+      logger.error('Failed to create vault', error, { vaultName: newVaultName });
+      setCreateVaultError(error instanceof Error ? error.message : 'Failed to create vault. Please try again.');
     } finally {
       setIsCreating(false);
     }
@@ -212,13 +198,16 @@ export default function DashboardPage() {
         prev.map(v => v.id === vaults[0].id ? { ...v, document_count: docs.length } : v)
       );
     } catch (error) {
-      console.error('Upload failed:', error);
+      logger.error('Upload failed', error, { filename: file.name });
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+  const handleLogout = async () => {
+    try {
+      await apiLogout();
+    } catch {
+      // Clear local state even if API call fails
+    }
     setUserId(null);
     setCurrentVault(null);
     router.push('/login');
@@ -265,13 +254,13 @@ export default function DashboardPage() {
           <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center mx-auto mb-4 animate-pulse">
             <Brain className="w-7 h-7 text-white" />
           </div>
-          <p className="text-muted-foreground font-medium">Loading your dashboardâ€¦</p>
+          <p className="text-muted-foreground font-medium">Loading your dashboard...</p>
         </div>
       </div>
     );
   }
 
-  const user = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('user') || '{}') : {};
+  const user = getCurrentUser();
 
   return (
     <div className="min-h-screen bg-background">
@@ -376,7 +365,7 @@ export default function DashboardPage() {
       </header>
 
       {/* Main Content */}
-      <main className="p-4 sm:p-6 lg:p-8">
+      <main id="main-content" role="main" className="p-4 sm:p-6 lg:p-8">
         <div className="max-w-7xl mx-auto space-y-8">
 
           {/* Welcome + Quick Stats */}
@@ -718,7 +707,7 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold text-foreground">Create New Vault</h2>
               <button
-                onClick={() => setShowCreateVaultModal(false)}
+                onClick={() => { setShowCreateVaultModal(false); setCreateVaultError(''); }}
                 aria-label="Close create vault dialog"
                 className="p-2.5 hover:bg-muted rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
               >
@@ -726,6 +715,11 @@ export default function DashboardPage() {
               </button>
             </div>
             <div className="space-y-4">
+              {createVaultError && (
+                <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-xl text-sm text-destructive">
+                  {createVaultError}
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-foreground mb-1.5">Vault Name</label>
                 <input
@@ -748,7 +742,7 @@ export default function DashboardPage() {
               </div>
               <div className="flex gap-3 pt-2">
                 <button
-                  onClick={() => setShowCreateVaultModal(false)}
+                  onClick={() => { setShowCreateVaultModal(false); setCreateVaultError(''); }}
                   className="flex-1 px-4 py-2.5 bg-muted text-foreground rounded-xl hover:bg-accent transition-colors font-medium"
                 >
                   Cancel
@@ -761,7 +755,7 @@ export default function DashboardPage() {
                   {isCreating ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      Creatingâ€¦
+                      Creating...
                     </>
                   ) : (
                     <>
@@ -778,4 +772,3 @@ export default function DashboardPage() {
     </div>
   );
 }
-

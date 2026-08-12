@@ -2,8 +2,10 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { sendMessage, createChatSession } from '@/lib/api';
-import { Send, Bot, User, Quote, Sparkles, RefreshCw, Copy, Check, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { Send, Bot, User, Quote, Sparkles, RefreshCw, Copy, Check, ThumbsUp, ThumbsDown, AlertCircle } from 'lucide-react';
 import { useTheme } from '@/lib/theme';
+import { logger } from '@/lib/logger';
+import { useSuccessToast, useErrorToast } from './Toast';
 
 interface Message {
   id: string;
@@ -20,24 +22,33 @@ interface Props {
 
 export function ChatInterface({ vaultId }: Props) {
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [feedbackId, setFeedbackId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
+  const showSuccess = useSuccessToast();
+  const showError = useErrorToast();
+
+  const initSession = async () => {
+    setSessionError(null);
+    try {
+      const session = await createChatSession(vaultId);
+      setSessionId(session.session_id);
+    } catch (error) {
+      logger.error('Failed to create chat session', error, { vaultId });
+      const errorMsg = 'Failed to start chat session. Please try again.';
+      setSessionError(errorMsg);
+      showError('Chat unavailable', errorMsg);
+    }
+  };
 
   useEffect(() => {
-    async function initSession() {
-      try {
-        const session = await createChatSession(vaultId);
-        setSessionId(session.session_id);
-      } catch (error) {
-        console.error('Failed to create chat session:', error);
-      }
-    }
     initSession();
   }, [vaultId]);
 
@@ -50,14 +61,26 @@ export function ChatInterface({ vaultId }: Props) {
   };
 
   const handleCopy = async (content: string, id: string) => {
-    await navigator.clipboard.writeText(content);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+      showSuccess('Copied!', 'Message copied to clipboard');
+    } catch (error) {
+      logger.error('Failed to copy message', error);
+      showError('Copy failed', 'Unable to copy to clipboard');
+    }
+  };
+
+  const handleFeedback = (messageId: string, type: 'up' | 'down') => {
+    setFeedbackId(`${messageId}-${type}`);
+    logger.info('Chat feedback', undefined, { messageId, type, sessionId });
+    showSuccess('Feedback received', 'Thank you for your feedback!');
   };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || !sessionId) return;
+    if (!input.trim() || !sessionId || sessionError) return;
 
     const userMessage = input;
     setInput('');
@@ -99,14 +122,16 @@ export function ChatInterface({ vaultId }: Props) {
         }
       );
     } catch (error) {
-      console.error('Failed to send message:', error);
+      logger.error('Failed to send message', error, { sessionId });
+      const errorMsg = 'Sorry, I encountered an error processing your request.';
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === assistantMsgId
-            ? { ...msg, content: 'Sorry, I encountered an error processing your request.', isStreaming: false }
+            ? { ...msg, content: errorMsg, isStreaming: false }
             : msg
         )
       );
+      showError('Message failed', 'Unable to send your message. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -148,10 +173,31 @@ export function ChatInterface({ vaultId }: Props) {
           </div>
         )}
 
+        {sessionError && (
+          <div className="text-center py-16">
+            <div className="w-20 h-20 rounded-2xl bg-destructive/10 flex items-center justify-center mx-auto mb-6">
+              <AlertCircle className="w-10 h-10 text-destructive" />
+            </div>
+            <h3 className="text-xl font-semibold text-foreground mb-3">
+              Connection Error
+            </h3>
+            <p className="text-muted-foreground max-w-md mx-auto mb-6 leading-relaxed">
+              {sessionError}
+            </p>
+            <button
+              onClick={initSession}
+              className="px-6 py-2.5 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-colors font-medium inline-flex items-center gap-2"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Retry
+            </button>
+          </div>
+        )}
+
         {messages.map((message) => (
           <div
             key={message.id}
-            className={`flex items-start gap-4 ${
+            className={`group flex items-start gap-4 ${
               message.role === 'user' ? 'flex-row-reverse' : ''
             }`}
           >
@@ -194,15 +240,25 @@ export function ChatInterface({ vaultId }: Props) {
                     {copiedId === message.id ? <Check className="w-4 h-4 text-success" /> : <Copy className="w-4 h-4" />}
                   </button>
                   <button
+                    onClick={() => handleFeedback(message.id, 'up')}
                     aria-label="Mark assistant message as helpful"
-                    className="p-2.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded transition-colors"
+                    className={`p-2.5 rounded transition-colors ${
+                      feedbackId === `${message.id}-up`
+                        ? 'text-success bg-success/10'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                    }`}
                     title="Helpful"
                   >
                     <ThumbsUp className="w-4 h-4" />
                   </button>
                   <button
+                    onClick={() => handleFeedback(message.id, 'down')}
                     aria-label="Mark assistant message as not helpful"
-                    className="p-2.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded transition-colors"
+                    className={`p-2.5 rounded transition-colors ${
+                      feedbackId === `${message.id}-down`
+                        ? 'text-destructive bg-destructive/10'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                    }`}
                     title="Not helpful"
                   >
                     <ThumbsDown className="w-4 h-4" />
@@ -267,7 +323,8 @@ export function ChatInterface({ vaultId }: Props) {
               placeholder="Ask a question about your vault..."
               aria-label="Type your message"
               rows={1}
-              className="w-full px-4 py-3 pr-10 border border-border rounded-xl bg-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-transparent resize-none min-h-[48px] max-h-48 md:max-h-32 placeholder:text-muted-foreground transition-colors"
+              disabled={!!sessionError}
+              className="w-full px-4 py-3 pr-10 border border-border rounded-xl bg-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 focus-visible:ring-2 focus-visible:ring-primary focus-visible:border-transparent resize-none min-h-[48px] max-h-48 md:max-h-32 placeholder:text-muted-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ overflow: 'auto' }}
             />
             <div className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground pointer-events-none">
@@ -278,7 +335,7 @@ export function ChatInterface({ vaultId }: Props) {
           </div>
           <button
             type="submit"
-            disabled={!input.trim() || isLoading}
+            disabled={!input.trim() || isLoading || !!sessionError}
             className="px-4 py-3 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-[background-color,box-shadow] shadow-sm hover:shadow-md flex items-center gap-2"
           >
             <Send className="w-5 h-5" />

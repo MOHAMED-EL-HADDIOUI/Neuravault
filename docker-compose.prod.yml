@@ -1,0 +1,406 @@
+version: '3.8'
+
+# Production Docker Compose Configuration
+# Security features:
+# - Docker secrets for sensitive data
+# - Resource limits on all containers
+# - No development flags (--reload removed)
+# - Proper health checks
+# - Read-only root filesystems where possible
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+  postgres_user:
+    file: ./secrets/postgres_user.txt
+  jwt_secret:
+    file: ./secrets/jwt_secret.txt
+  minio_root_password:
+    file: ./secrets/minio_root_password.txt
+  google_api_key:
+    file: ./secrets/google_api_key.txt
+  openai_api_key:
+    file: ./secrets/openai_api_key.txt
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: neuravault-postgres-prod
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    secrets:
+      - postgres_password
+      - postgres_user
+    environment:
+      POSTGRES_USER_FILE: /run/secrets/postgres_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: neuravault
+      # Performance tuning
+      POSTGRES_SHARED_BUFFERS: 256MB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 1GB
+      POSTGRES_MAX_CONNECTIONS: 100
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$(cat /run/secrets/postgres_user) -d neuravault"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 2G
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: neuravault-redis-prod
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    command: >
+      redis-server
+      --maxmemory 2gb
+      --maxmemory-policy allkeys-lru
+      --save 60 1000
+      --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  minio:
+    image: minio/minio:latest
+    container_name: neuravault-minio-prod
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: server /data --console-address ":9001"
+    secrets:
+      - minio_root_password
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  backend:
+    build:
+      context: ./neuravault/backend
+      dockerfile: Dockerfile.prod
+    container_name: neuravault-backend-prod
+    secrets:
+      - postgres_password
+      - postgres_user
+      - jwt_secret
+      - google_api_key
+      - openai_api_key
+    environment:
+      DATABASE_URL: postgresql://$$(cat /run/secrets/postgres_user):$$(cat /run/secrets/postgres_password)@postgres:5432/neuravault
+      REDIS_URL: redis://redis:6379/0
+      GOOGLE_API_KEY_FILE: /run/secrets/google_api_key
+      OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      ENVIRONMENT: production
+      DEBUG: "false"
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: admin
+      S3_BUCKET: neuravault
+      TRUSTED_PROXIES: 172.16.0.0/12
+      # Performance settings
+      WORKERS: 4
+      MAX_REQUESTS: 1000
+      MAX_REQUESTS_JITTER: 100
+    ports:
+      - "5000:5000"
+    volumes:
+      - backend_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Production command - no --reload
+    command: gunicorn app.main:app --workers 4 --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:5000 --timeout 120 --max-requests 1000 --max-requests-jitter 100
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 2G
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  celery-worker:
+    build:
+      context: ./neuravault/backend
+      dockerfile: Dockerfile.prod
+    container_name: neuravault-celery-worker-prod
+    secrets:
+      - postgres_password
+      - postgres_user
+      - jwt_secret
+      - google_api_key
+      - openai_api_key
+    environment:
+      DATABASE_URL: postgresql://$$(cat /run/secrets/postgres_user):$$(cat /run/secrets/postgres_password)@postgres:5432/neuravault
+      REDIS_URL: redis://redis:6379/0
+      GOOGLE_API_KEY_FILE: /run/secrets/google_api_key
+      OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      ENVIRONMENT: production
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: admin
+      S3_BUCKET: neuravault
+    volumes:
+      - backend_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=4 --max-tasks-per-child=1000
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app inspect ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 2G
+      replicas: 2
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  celery-beat:
+    build:
+      context: ./neuravault/backend
+      dockerfile: Dockerfile.prod
+    container_name: neuravault-celery-beat-prod
+    secrets:
+      - postgres_password
+      - postgres_user
+      - jwt_secret
+      - google_api_key
+    environment:
+      DATABASE_URL: postgresql://$$(cat /run/secrets/postgres_user):$$(cat /run/secrets/postgres_password)@postgres:5432/neuravault
+      REDIS_URL: redis://redis:6379/0
+      GOOGLE_API_KEY_FILE: /run/secrets/google_api_key
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      ENVIRONMENT: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A app.workers.celery_app beat --loglevel=info
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  celery-flower:
+    build:
+      context: ./neuravault/backend
+      dockerfile: Dockerfile.prod
+    container_name: neuravault-celery-flower-prod
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      FLOWER_BASIC_AUTH: ${FLOWER_USER}:${FLOWER_PASSWORD}
+    ports:
+      - "5555:5555"
+    depends_on:
+      - redis
+      - celery-worker
+    command: celery -A app.workers.celery_app flower --port=5555 --basic_auth=${FLOWER_USER}:${FLOWER_PASSWORD}
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  frontend:
+    build:
+      context: ./neuravault/frontend
+      dockerfile: Dockerfile.prod
+    container_name: neuravault-frontend-prod
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+      NODE_ENV: production
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    command: npm start
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  # Prometheus for metrics collection
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: neuravault-prometheus
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+    ports:
+      - "9090:9090"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+  # Grafana for dashboards
+  grafana:
+    image: grafana/grafana:latest
+    container_name: neuravault-grafana
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_INSTALL_PLUGINS: grafana-piechart-panel
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    restart: unless-stopped
+    networks:
+      - neuravault-network
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  minio_data:
+    driver: local
+  backend_uploads:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+networks:
+  neuravault-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

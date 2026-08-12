@@ -1,4 +1,14 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/MOHAMED-EL-HADDIOUI/Neuravault/main/docs/logo.svg" alt="Neuravault Logo" width="120">
+</p>
+
 # Neuravault
+
+<p align="center">
+  <a href="https://github.com/MOHAMED-EL-HADDIOUI/Neuravault"><img src="https://img.shields.io/badge/GitHub-MOHAMED--EL--HADDIOUI-181717?style=flat-square&logo=github&logoColor=white" alt="GitHub"></a>
+  <a href="https://www.linkedin.com/in/mohamed-el-haddioui-ba8ba8170/"><img src="https://img.shields.io/badge/LinkedIn-Mohamed%20El%20Haddioui-0A66C2?style=flat-square&logo=linkedin&logoColor=white" alt="LinkedIn"></a>
+  <a href="https://github.com/MOHAMED-EL-HADDIOUI/Neuravault/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square" alt="License"></a>
+</p>
 
 AI-powered personal knowledge management platform using **Gemini Embedding 2** for semantic search across your documents, notes, and web content.
 
@@ -19,10 +29,10 @@ AI-powered personal knowledge management platform using **Gemini Embedding 2** f
 neuravault/
 ├── backend/          # FastAPI + PostgreSQL/pgvector
 │   └── app/
-│       ├── api/v1/  # 14 routers, 61 endpoints
-│       ├── core/    # Database, rate limiting, config
-│       ├── models/  # 10 SQLAlchemy models
-│       ├── services/# 12 business logic services
+│       ├── api/v1/  # 22 routers, 80+ endpoints
+│       ├── core/    # 20 modules: database, security, rate limiting, CORS, CSRF, errors, logging
+│       ├── models/  # 9 SQLAlchemy models
+│       ├── services/# 27 business logic services
 │       └── workers/ # Celery tasks + beat scheduler
 ├── frontend/         # Next.js 15 + React 19 + Tailwind CSS
 │   └── src/
@@ -57,7 +67,7 @@ neuravault/
 ### 1. Clone & Configure
 
 ```bash
-git clone https://github.com/yourusername/neuravault.git
+git clone https://github.com/MOHAMED-EL-HADDIOUI/Neuravault.git
 cd neuravault
 
 cp .env.example .env
@@ -72,7 +82,7 @@ cp .env.example .env
 docker-compose up -d
 ```
 
-Services: API at `http://localhost:8000`, Frontend at `http://localhost:3000`, Flower at `http://localhost:5555`
+Services: API at `http://localhost:5000`, Frontend at `http://localhost:3000`, Flower at `http://localhost:5555`
 
 ### 3. Run Locally
 
@@ -81,7 +91,7 @@ Services: API at `http://localhost:8000`, Frontend at `http://localhost:3000`, F
 cd backend
 pip install -r requirements.txt
 alembic upgrade head
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 5000
 
 # In separate terminals:
 celery -A app.workers.celery_app worker --loglevel=info
@@ -114,7 +124,7 @@ python -m pytest tests/ -v
 - `GET /api/v1/tags` — Auto-tags
 - `POST /api/v1/subscriptions/create-checkout` — Stripe checkout
 
-Full API docs: `http://localhost:8000/docs`
+Full API docs: `http://localhost:5000/docs`
 
 ## Environment Variables
 

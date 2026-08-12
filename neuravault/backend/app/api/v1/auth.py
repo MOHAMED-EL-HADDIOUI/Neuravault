@@ -12,53 +12,90 @@ from fastapi import APIRouter, Depends, HTTPException, Body, Response, Cookie, R
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from uuid import UUID
 from typing import Optional, Dict, List, Any
 import json
 import re
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 
-from ...core.database import get_db
-from ...core.config import settings
-from ...models.user import User
-from ...services.auth import (
+from app.core.database import get_db
+from app.core.config import settings
+from app.core.security_monitoring import security_monitor, SecurityEventType
+from app.models.user import User
+from app.services.auth import (
     hash_password,
     verify_password,
     create_access_token,
-    get_user_from_token,
+    blacklist_token,
+    is_token_blacklisted,
+    is_user_token_revoked,
+    revoke_all_user_tokens,
+    decode_token,
 )
+from app.services.two_factor import TwoFactorService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 security = HTTPBearer(auto_error=False)
 
 
 # Rate limiting for auth endpoints
-import time
-from collections import defaultdict
 from functools import wraps
+from app.core.redis_rate_limit import check_rate_limit
 
-_auth_rate_limit_store: dict = defaultdict(list)
 _AUTH_RATE_LIMIT = 5 # requests
 _AUTH_RATE_WINDOW = 300 # 5 minutes in seconds
-_last_cleanup = [0.0]  # Closure-safe mutable container for cleanup timestamp
-_CLEANUP_INTERVAL = 60.0  # Run cleanup at most once per 60 seconds
+
+# Separate rate limit for password reset (stricter)
+_PASSWORD_RESET_LIMIT = 3  # Only 3 attempts
+_PASSWORD_RESET_WINDOW = 3600  # Per hour (not 5 minutes)
 
 
-def _cleanup_auth_store() -> None:
-    """Remove expired entries from auth rate limit store to prevent memory leak."""
-    current_time = time.time()
-    if current_time - _last_cleanup[0] < _CLEANUP_INTERVAL:
-        return
-    _last_cleanup[0] = current_time
-    cutoff = current_time - _AUTH_RATE_WINDOW
-    expired_keys = [
-        k for k, entries in _auth_rate_limit_store.items()
-        if all(ts <= cutoff for ts in entries)
-    ]
-    for k in expired_keys:
-        del _auth_rate_limit_store[k]
+def rate_limit_password_reset(func):
+    """Stricter rate limiting for password reset to prevent abuse."""
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        request = kwargs.get("request")
+
+        # Get email from request body
+        if request:
+            try:
+                body = await request.json()
+                email = body.get("email", "")
+            except Exception:
+                email = ""
+
+            client_ip = request.client.host if request.client else "unknown"
+        else:
+            client_ip = "unknown"
+            email = ""
+
+        # Rate limit by both IP and email to prevent abuse
+        rate_key = f"{client_ip}:{email}"
+        is_limited, retry_after, _ = check_rate_limit(
+            identifier=rate_key,
+            max_requests=_PASSWORD_RESET_LIMIT,
+            window_seconds=_PASSWORD_RESET_WINDOW,
+            key_prefix="rate_limit:auth:password_reset",
+        )
+
+        if is_limited:
+            # Log potential abuse
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(
+                "password_reset_rate_limit_exceeded",
+                extra={"ip": client_ip, "email": email}
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="Too many password reset attempts. Please try again in 1 hour.",
+                headers={"Retry-After": str(retry_after or _PASSWORD_RESET_WINDOW)}
+            )
+
+        return await func(*args, **kwargs)
+    return wrapper
 
 
 def rate_limit_auth(func):
@@ -68,30 +105,26 @@ def rate_limit_auth(func):
         request = kwargs.get("request")
         if request:
             # SECURITY: Use direct client IP for auth rate limiting.
-            # Never trust X-Forwarded-For here � auth endpoints must be
+            # Never trust X-Forwarded-For here � auth endpoints must be
             # rate-limited by the actual connecting IP, not upstream headers.
             client_ip = request.client.host if request.client else "unknown"
         else:
             client_ip = "unknown"
 
-        current_time = time.time()
+        is_limited, retry_after, _ = check_rate_limit(
+            identifier=client_ip,
+            max_requests=_AUTH_RATE_LIMIT,
+            window_seconds=_AUTH_RATE_WINDOW,
+            key_prefix="rate_limit:auth:login",
+        )
 
-        # SECURITY: Periodic cleanup to prevent unbounded memory growth
-        _cleanup_auth_store()
-
-        _auth_rate_limit_store[client_ip] = [
-            t for t in _auth_rate_limit_store[client_ip]
-            if current_time - t < _AUTH_RATE_WINDOW
-        ]
-
-        if len(_auth_rate_limit_store[client_ip]) >= _AUTH_RATE_LIMIT:
+        if is_limited:
             raise HTTPException(
                 status_code=429,
                 detail="Too many authentication attempts. Please try again later.",
-                headers={"Retry-After": str(_AUTH_RATE_WINDOW)}
+                headers={"Retry-After": str(retry_after or _AUTH_RATE_WINDOW)}
             )
 
-        _auth_rate_limit_store[client_ip].append(current_time)
         return await func(*args, **kwargs)
     return wrapper
 
@@ -136,6 +169,7 @@ class UserCreate(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+    otp_code: Optional[str] = Field(default=None, min_length=6, max_length=16)
 
 
 class UserResponse(BaseModel):
@@ -167,6 +201,21 @@ def create_csrf_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def get_samesite_policy() -> str:
+    """
+    Get appropriate SameSite policy based on environment.
+
+    Returns 'lax' instead of 'strict' because:
+    1. CSRF protection is handled by CSRF tokens (double-submit cookie pattern)
+    2. OAuth flows require 'lax' or 'none' to work properly
+    3. 'strict' breaks legitimate cross-origin flows (Google OAuth, etc.)
+    4. 'lax' still provides good CSRF protection for state-changing operations
+
+    Security: We use 'lax' with CSRF tokens for defense in depth.
+    """
+    return "lax"
+
+
 class AuthDeps:
     """Authentication dependencies with cookie and header support."""
 
@@ -181,14 +230,16 @@ class AuthDeps:
         Get current authenticated user.
         Supports both Bearer token header and HttpOnly cookie.
         Cookie is preferred for web clients, header for API clients.
+
+        Security: Checks token blacklist to prevent use of revoked tokens.
         """
         # Try cookie first (for web clients)
         token = access_token
-        
+
         # Fall back to Authorization header (for API clients)
         if not token and credentials:
             token = credentials.credentials
-        
+
         if not token:
             raise HTTPException(
                 status_code=401,
@@ -196,16 +247,31 @@ class AuthDeps:
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        user_data = get_user_from_token(token)
+        # ✅ SECURITY FIX: Check if token is blacklisted
+        if is_token_blacklisted(token):
+            raise HTTPException(
+                status_code=401,
+                detail="Token has been revoked",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
-        if not user_data:
+        payload = decode_token(token)
+
+        if not payload or not payload.get("sub"):
             raise HTTPException(
                 status_code=401,
                 detail="Invalid or expired token",
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        user = db.query(User).filter(User.id == UUID(user_data["user_id"])).first()
+        if is_user_token_revoked(str(payload["sub"]), payload):
+            raise HTTPException(
+                status_code=401,
+                detail="Token has been revoked",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        user = db.query(User).filter(User.id == UUID(str(payload["sub"]))).first()
 
         if not user:
             raise HTTPException(
@@ -260,21 +326,23 @@ async def register(
         value=access_token,
         httponly=True,
         secure=settings.ENVIRONMENT == "production",  # HTTPS only in production
-        samesite="lax",  # 'lax' for better UX, use 'strict' for maximum security
+        samesite=get_samesite_policy(),  # 'lax' for OAuth compatibility with CSRF tokens
         max_age=settings.JWT_EXPIRY_HOURS * 3600,
         path="/",
+        domain="localhost" if settings.ENVIRONMENT != "production" else None,  # Allow cross-port in dev
     )
-    
+
     # Set CSRF token cookie (not HttpOnly so JS can read it)
     csrf_token = create_csrf_token()
     response.set_cookie(
         key="csrf_token",
         value=csrf_token,
-        httponly=False,  # JS needs to read this for CSRF header
+        httponly=False,  # nosemgrep: python.fastapi.web.fastapi-cookie-httponly-false.fastapi-cookie-httponly-false - JS needs to read this for CSRF header
         secure=settings.ENVIRONMENT == "production",
-        samesite="lax",
+        samesite=get_samesite_policy(),  # 'lax' for OAuth compatibility
         max_age=settings.JWT_EXPIRY_HOURS * 3600,
         path="/",
+        domain="localhost" if settings.ENVIRONMENT != "production" else None,  # Allow cross-port in dev
     )
 
     return TokenResponse(
@@ -310,6 +378,13 @@ async def login(
     if not user.is_active:
         raise HTTPException(status_code=403, detail="User account is inactive")
 
+    otp_code = credentials.otp_code.strip() if credentials.otp_code else None
+    if user.totp_enabled:
+        if not otp_code:
+            raise HTTPException(status_code=401, detail="Two-factor authentication code required")
+        if not TwoFactorService.consume_code(db, user, otp_code):
+            raise HTTPException(status_code=401, detail="Invalid two-factor authentication code")
+
     access_token = create_access_token(
         {"sub": str(user.id), "email": user.email, "plan": user.plan.value}
     )
@@ -320,21 +395,23 @@ async def login(
         value=access_token,
         httponly=True,
         secure=settings.ENVIRONMENT == "production",
-        samesite="lax",
+        samesite=get_samesite_policy(),  # 'lax' for OAuth compatibility
         max_age=settings.JWT_EXPIRY_HOURS * 3600,
         path="/",
+        domain="localhost" if settings.ENVIRONMENT != "production" else None,  # Allow cross-port in dev
     )
-    
+
     # Set CSRF token
     csrf_token = create_csrf_token()
     response.set_cookie(
         key="csrf_token",
         value=csrf_token,
-        httponly=False,
+        httponly=False,  # nosemgrep: python.fastapi.web.fastapi-cookie-httponly-false.fastapi-cookie-httponly-false - CSRF cookie must be readable by JS
         secure=settings.ENVIRONMENT == "production",
-        samesite="lax",
+        samesite=get_samesite_policy(),  # 'lax' for OAuth compatibility
         max_age=settings.JWT_EXPIRY_HOURS * 3600,
         path="/",
+        domain="localhost" if settings.ENVIRONMENT != "production" else None,  # Allow cross-port in dev
     )
 
     return TokenResponse(
@@ -352,13 +429,47 @@ async def login(
 
 
 @router.post("/logout")
-async def logout(response: Response):
+async def logout(
+    response: Response,
+    access_token: Optional[str] = Cookie(None),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+):
     """
-    Logout user by clearing cookies.
+    Logout user by clearing cookies and blacklisting token.
+
+    Security: Token is added to Redis blacklist to prevent reuse after logout.
     """
-    response.delete_cookie(key="access_token", path="/")
-    response.delete_cookie(key="csrf_token", path="/")
+    # Get token from cookie or header
+    token = access_token or (credentials.credentials if credentials else None)
+
+    if token:
+        # ✅ SECURITY FIX: Blacklist the token
+        payload = decode_token(token)
+        if payload and payload.get("exp"):
+            exp_timestamp = payload["exp"]
+            expires_at = datetime.fromtimestamp(exp_timestamp, tz=timezone.utc)
+            blacklist_token(token, expires_at)
+
+    # Must match the domain used when setting cookies
+    domain = "localhost" if settings.ENVIRONMENT != "production" else None
+    response.delete_cookie(key="access_token", path="/", domain=domain)
+    response.delete_cookie(key="csrf_token", path="/", domain=domain)
     return {"message": "Logged out successfully"}
+
+
+@router.post("/logout-all")
+async def logout_all(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Revoke all active sessions for the current user.
+    """
+    revoke_all_user_tokens(str(current_user.id), datetime.now(timezone.utc))
+    domain = "localhost" if settings.ENVIRONMENT != "production" else None
+    response.delete_cookie(key="access_token", path="/", domain=domain)
+    response.delete_cookie(key="csrf_token", path="/", domain=domain)
+    return {"message": "Logged out on all devices"}
 
 
 @router.get("/me", response_model=UserResponse)
@@ -412,9 +523,9 @@ async def get_profile_stats(
     db: Session = Depends(get_db),
 ):
     """Get aggregate account stats."""
-    from ...models.document import Document
-    from ...models.vault import Vault
-    from ...models.vault_member import VaultMember
+    from app.models.document import Document
+    from app.models.vault import Vault
+    from app.models.vault_member import VaultMember
 
     documents = db.query(Document).filter(Document.user_id == current_user.id).all()
     total_words = sum(document.word_count or 0 for document in documents)
@@ -452,12 +563,12 @@ async def export_user_data(
     format: str = "json"
 ):
     """GDPR Data Export."""
-    from ...models.document import Document
-    from ...models.chunk import Chunk
-    from ...models.tag import Tag, DocumentTag
-    from ...models.chat import ChatSession, ChatMessage
-    from ...models.annotation import Annotation
-    from ...models.vault import Vault
+    from app.models.document import Document
+    from app.models.chunk import Chunk
+    from app.models.tag import Tag, DocumentTag
+    from app.models.chat import ChatSession, ChatMessage
+    from app.models.annotation import Annotation
+    from app.models.vault import Vault
 
     user_id = str(current_user.id)
 
@@ -513,30 +624,55 @@ async def export_user_data(
         return export_data
 
     elif format.lower() == "csv":
-    # SECURITY: Use csv module with proper escaping to prevent CSV Formula Injection.
-    # Cells starting with =, +, -, @, TAB, CR are prefixed with single quote
-    # to prevent Excel/Sheets from interpreting them as formulas.
-    import csv as csv_module
-    import io
-    documents = db.query(Document).filter(Document.user_id == user_id).all()
-    output = io.StringIO()
-    writer = csv_module.writer(output, quoting=csv_module.QUOTE_ALL, lineterminator='
-')
-    writer.writerow(["ID", "Title", "Source Type", "Created At"])
-    for d in documents:
-        title = str(d.title) if d.title else ""
-        # SECURITY: Prefix formula-like cells to neutralize formula injection
-        if title.startswith(('=', '+', '-', '@', '	', '')):
-            title = "'" + title
-        source = str(d.source_type.value if hasattr(d.source_type, 'value') else d.source_type)
-        writer.writerow([str(d.id), title, source, str(d.created_at) if d.created_at else ""])
-    csv_content = output.getvalue()
-    return {
-        "format": "csv",
-        "content": csv_content,
-        "content_type": "text/csv",
-        "filename": f"neuravault-export-{datetime.utcnow().date()}.csv",
-    }
+        # SECURITY: Use csv module with proper escaping to prevent CSV Formula Injection.
+        # Cells starting with =, +, -, @, TAB, CR, | are prefixed with single quote
+        # to prevent Excel/Sheets from interpreting them as formulas.
+        import csv as csv_module
+        import io
+
+        def sanitize_csv_cell(value: str) -> str:
+            """
+            Sanitize cell value to prevent CSV formula injection.
+
+            Security: Prefix ANY cell starting with dangerous characters,
+            including handling multi-line content.
+            """
+            if not value:
+                return ""
+
+            value = str(value)
+
+            # Remove null bytes
+            value = value.replace('\x00', '')
+
+            # Split by newlines and check each line
+            lines = value.split('\n')
+            sanitized_lines = []
+
+            for line in lines:
+                # Check if line starts with formula characters
+                if line and line[0] in ('=', '+', '-', '@', '\t', '\r', '|'):
+                    line = "'" + line  # Prefix with single quote
+                sanitized_lines.append(line)
+
+            # Rejoin with newlines
+            return '\n'.join(sanitized_lines)
+
+        documents = db.query(Document).filter(Document.user_id == user_id).all()
+        output = io.StringIO()
+        writer = csv_module.writer(output, quoting=csv_module.QUOTE_ALL, lineterminator='\n')
+        writer.writerow(["ID", "Title", "Source Type", "Created At"])
+        for d in documents:
+            title = sanitize_csv_cell(d.title) if d.title else ""
+            source = sanitize_csv_cell(str(d.source_type.value if hasattr(d.source_type, 'value') else d.source_type))
+            writer.writerow([str(d.id), title, source, str(d.created_at) if d.created_at else ""])
+        csv_content = output.getvalue()
+        return {
+            "format": "csv",
+            "content": csv_content,
+            "content_type": "text/csv",
+            "filename": f"neuravault-export-{datetime.utcnow().date()}.csv",
+        }
 
     else:
         raise HTTPException(status_code=400, detail="Format must be 'json' or 'csv'")
@@ -544,9 +680,10 @@ async def export_user_data(
 
 @router.delete("/account")
 async def delete_account(
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    confirm_email: str = Body(...),
+    confirm_email: str = Body(..., embed=True),
 ):
     """
     GDPR Account Deletion - Delete all user data.
@@ -561,6 +698,11 @@ async def delete_account(
     db.delete(current_user)
     db.commit()
 
+    revoke_all_user_tokens(str(user_id), datetime.now(timezone.utc))
+    domain = "localhost" if settings.ENVIRONMENT != "production" else None
+    response.delete_cookie(key="access_token", path="/", domain=domain)
+    response.delete_cookie(key="csrf_token", path="/", domain=domain)
+
     return {"message": "Account deleted successfully", "user_id": str(user_id)}
 
 
@@ -573,10 +715,130 @@ async def refresh_csrf(response: Response):
     response.set_cookie(
         key="csrf_token",
         value=csrf_token,
-        httponly=False,
+        httponly=False,  # nosemgrep: python.fastapi.web.fastapi-cookie-httponly-false.fastapi-cookie-httponly-false - CSRF cookie must be readable by JS
         secure=settings.ENVIRONMENT == "production",
-        samesite="lax",
+        samesite=get_samesite_policy(),  # 'lax' for OAuth compatibility
         max_age=settings.JWT_EXPIRY_HOURS * 3600,
         path="/",
+        domain="localhost" if settings.ENVIRONMENT != "production" else None,  # Allow cross-port in dev
     )
     return {"csrf_token": csrf_token}
+
+
+@router.post("/forgot-password")
+@rate_limit_password_reset
+async def forgot_password(
+    email: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+    request: Request = None,
+):
+    """
+    Request a password reset email.
+
+    Security: Always returns success to prevent email enumeration.
+    """
+    from app.services.password_reset import PasswordResetService
+    from app.core.errors import ErrorCode
+
+    # Validate email format
+    try:
+        from pydantic import EmailStr, ValidationError
+        EmailStr._validate(email)
+    except:
+        # Return success even for invalid email (prevent enumeration)
+        return {
+            "message": "If an account exists with this email, a password reset link has been sent.",
+            "error_code": None
+        }
+
+    reset_service = PasswordResetService(db)
+    token = reset_service.generate_reset_token(email)
+
+    if token:
+        # Send reset email
+        reset_service.send_reset_email(email, token)
+
+    # Always return success (prevent email enumeration)
+    return {
+        "message": "If an account exists with this email, a password reset link has been sent.",
+        "error_code": None
+    }
+
+
+@router.post("/reset-password")
+@rate_limit_password_reset
+async def reset_password(
+    token: str = Body(...),
+    new_password: str = Body(..., min_length=8, max_length=128),
+    db: Session = Depends(get_db),
+    request: Request = None,
+):
+    """
+    Reset password using a valid reset token.
+    """
+    from app.services.password_reset import PasswordResetService
+    from app.core.errors import APIError, ErrorCode
+
+    # Validate password strength
+    try:
+        UserCreate(email="test@example.com", password=new_password)
+    except ValueError as e:
+        raise APIError(
+            status_code=400,
+            error_code=ErrorCode.AUTH_WEAK_PASSWORD,
+            message=str(e)
+        )
+
+    reset_service = PasswordResetService(db)
+
+    try:
+        success = reset_service.reset_password(token, new_password)
+
+        if success:
+            return {
+                "message": "Password has been reset successfully. You can now log in with your new password.",
+                "error_code": None
+            }
+    except HTTPException as e:
+        if "Invalid or expired" in str(e.detail):
+            raise APIError(
+                status_code=400,
+                error_code=ErrorCode.AUTH_RESET_TOKEN_INVALID,
+                message="Invalid or expired reset token. Please request a new password reset."
+            )
+        raise
+
+    raise APIError(
+        status_code=500,
+        error_code=ErrorCode.INTERNAL_ERROR,
+        message="Failed to reset password"
+    )
+
+
+@router.post("/verify-reset-token")
+async def verify_reset_token(
+    token: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+):
+    """
+    Verify if a password reset token is valid.
+    Used by frontend to check token before showing reset form.
+    """
+    from app.services.password_reset import PasswordResetService
+    from app.core.errors import APIError, ErrorCode
+
+    reset_service = PasswordResetService(db)
+    user = reset_service.verify_reset_token(token)
+
+    if user:
+        return {
+            "valid": True,
+            "email": user.email,
+            "error_code": None
+        }
+
+    raise APIError(
+        status_code=400,
+        error_code=ErrorCode.AUTH_RESET_TOKEN_INVALID,
+        message="Invalid or expired reset token"
+    )

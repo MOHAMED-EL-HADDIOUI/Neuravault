@@ -5,9 +5,9 @@ from collections import defaultdict
 from sqlalchemy.orm import Session
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
-from ..models.document import Document, DocumentStatus
-from ..models.chunk import Chunk
-from ..models.tag import Tag, DocumentTag
+from app.models.document import Document, DocumentStatus
+from app.models.chunk import Chunk
+from app.models.tag import Tag, DocumentTag
 from .embedding import embedding_service
 
 

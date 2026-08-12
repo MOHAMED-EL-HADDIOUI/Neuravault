@@ -1,25 +1,58 @@
-from fastapi import APIRouter, Depends, HTTPException, Body, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Body
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from uuid import UUID
 from typing import List, Optional, Dict, Any, AsyncGenerator
-from datetime import datetime
 import uuid
 import json
 import asyncio
+import logging
 
-from ...api.deps import require_chat_session_access, require_vault_access
-from ...api.v1.auth import get_current_user
-from ...core.database import get_db
-from ...models.chat import ChatSession, ChatMessage
-from ...models.user import User
-from ...models.document import Document
-from ...models.chunk import Chunk
-from ...services.reader import RAGService
-from ...services.search import SearchService
-from ...services.llm import llm_service
+from app.api.deps import require_chat_session_access, require_vault_access
+from app.api.v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.chat import ChatSession, ChatMessage
+from app.models.user import User
+from app.services.reader import RAGService
+from app.services.llm import llm_service
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+logger = logging.getLogger(__name__)
+
+_CHAT_GENERATION_ERROR_MESSAGE = "Failed to generate chat response"
+
+
+def _raise_chat_generation_error(error: Optional[Dict[str, Any]] = None) -> None:
+    logger.warning(
+        "chat_generation_failed",
+        extra={
+            "error_type": (error or {}).get("type"),
+            "error_message": (error or {}).get("message"),
+        },
+    )
+    raise HTTPException(status_code=502, detail=_CHAT_GENERATION_ERROR_MESSAGE)
+
+
+def _build_conversation_history(
+    db: Session, session_id: UUID, exclude_message_id: UUID | None = None, limit: int = 6
+) -> List[Dict[str, str]]:
+    messages = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.session_id == session_id)
+        .order_by(ChatMessage.created_at.desc())
+        .limit(limit + 1)
+        .all()
+    )
+
+    history = []
+    for message in reversed(messages):
+        if exclude_message_id and message.id == exclude_message_id:
+            continue
+        if not message.content:
+            continue
+        history.append({"role": message.role, "content": message.content})
+
+    return history[-limit:]
 
 
 @router.post("/sessions")
@@ -103,6 +136,9 @@ async def send_message(
     )
     db.add(user_message)
     db.flush()
+    conversation_history = _build_conversation_history(
+        db, session_id, exclude_message_id=user_message.id
+    )
 
     # RAG retrieval
     rag_service = RAGService(db)
@@ -112,7 +148,13 @@ async def send_message(
 
     if stream:
         return StreamingResponse(
-            stream_rag_response(session_id, content, chunks, db),
+            stream_rag_response(
+                session_id,
+                content,
+                chunks,
+                db,
+                conversation_history=conversation_history,
+            ),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -122,9 +164,13 @@ async def send_message(
         )
 
     # Non-streaming response
-    llm_result = await llm_service.generate(content, chunks)
+    llm_result = await llm_service.generate(
+        content,
+        chunks,
+        conversation_history=conversation_history,
+    )
     if not llm_result["ok"]:
-        raise HTTPException(status_code=502, detail=llm_result["error"]["message"])
+        _raise_chat_generation_error(llm_result.get("error"))
 
     answer = llm_result["content"]
 
@@ -162,7 +208,11 @@ async def send_message(
 
 
 async def stream_rag_response(
-    session_id: UUID, query: str, chunks: List[Dict[str, Any]], db: Session
+    session_id: UUID,
+    query: str,
+    chunks: List[Dict[str, Any]],
+    db: Session,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Stream RAG response using Server-Sent Events.
@@ -176,7 +226,11 @@ async def stream_rag_response(
     ]
 
     try:
-        async for event in llm_service.generate_streaming(query, chunks):
+        async for event in llm_service.generate_streaming(
+            query,
+            chunks,
+            conversation_history=conversation_history,
+        ):
             if event["type"] == "content":
                 text_chunk = event["content"]
                 full_response += text_chunk
@@ -188,8 +242,25 @@ async def stream_rag_response(
                     "latency_ms": event.get("latency_ms"),
                 }
             elif event["type"] == "error":
+                logger.warning(
+                    "chat_stream_generation_failed",
+                    extra={
+                        "error_type": event["error"].get("type"),
+                        "error_message": event["error"].get("message"),
+                    },
+                )
                 yield (
-                    f"data: {json.dumps({'type': 'error', 'error': event['error']})}\n\n"
+                    "data: "
+                    + json.dumps(
+                        {
+                            "type": "error",
+                            "error": {
+                                "type": "generation_error",
+                                "message": _CHAT_GENERATION_ERROR_MESSAGE,
+                            },
+                        }
+                    )
+                    + "\n\n"
                 )
                 return
 
@@ -214,6 +285,7 @@ async def stream_rag_response(
         db.commit()
 
     except Exception as e:
+        logger.exception("chat_stream_unexpected_error")
         yield (
             "data: "
             + json.dumps(
@@ -222,7 +294,6 @@ async def stream_rag_response(
                     "error": {
                         "type": "stream_error",
                         "message": "Failed to stream response",
-                        "detail": str(e),
                     },
                 }
             )

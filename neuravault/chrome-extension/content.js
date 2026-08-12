@@ -52,7 +52,6 @@ function extractPageContent() {
     title: document.title,
     url: window.location.href,
     content: article?.text || document.body.innerText,
-    html: article?.html || document.body.innerHTML,
     excerpt: article?.excerpt || generateExcerpt(),
     author: findAuthor(),
     publishedDate: findPublishedDate(),
@@ -85,7 +84,6 @@ function findArticleContent() {
         return {
           element,
           text,
-          html: element.innerHTML,
           excerpt: text.substring(0, 300) + '...',
         };
       }
@@ -112,7 +110,6 @@ function findArticleContent() {
     return {
       element: bestElement,
       text: bestElement.innerText.trim(),
-      html: bestElement.innerHTML,
       excerpt: bestElement.innerText.trim().substring(0, 300) + '...',
     };
   }

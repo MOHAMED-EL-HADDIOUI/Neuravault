@@ -1,0 +1,104 @@
+# ✅ SECURITY FIX: Automated dependency updates with Dependabot
+# This configuration enables automatic security updates for all dependencies
+
+version: 2
+updates:
+  # Backend Python dependencies
+  - package-ecosystem: "pip"
+    directory: "/neuravault/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+    # Wait 7 days before proposing updates to newly published versions
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "security"
+      - "backend"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    # Group minor and patch updates together
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    # Always update security vulnerabilities immediately
+    allow:
+      - dependency-type: "all"
+    reviewers:
+      - "security-team"
+    assignees:
+      - "security-team"
+
+  # Frontend npm dependencies
+  - package-ecosystem: "npm"
+    directory: "/neuravault/frontend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+    # Wait 7 days before proposing updates to newly published versions
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "security"
+      - "frontend"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    allow:
+      - dependency-type: "all"
+    reviewers:
+      - "security-team"
+    assignees:
+      - "security-team"
+
+  # GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+    # Wait 7 days before proposing updates to newly published versions
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "ci"
+    commit-message:
+      prefix: "chore(ci)"
+    reviewers:
+      - "security-team"
+
+  # Docker dependencies
+  - package-ecosystem: "docker"
+    directory: "/neuravault/backend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+    # Wait 7 days before proposing updates to newly published versions
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "docker"
+    commit-message:
+      prefix: "chore(docker)"

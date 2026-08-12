@@ -1,20 +1,28 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'next/navigation';
 import PageWrapper from '@/components/PageWrapper';
 import { User, CreditCard, Bell, Key, Mail, Loader2, Download, Trash2, Shield, Moon, Sun, Monitor } from 'lucide-react';
 import {
   getCurrentProfile,
-  getProfileStats,
   updateProfile,
   gmailGetStatus,
   gmailGetAuthUrl,
   gmailDisconnect,
+  exportUserData,
+  deleteAccount,
+  logoutAllDevices,
+  setCurrentUser,
+  createSubscriptionCheckout,
+  createBillingPortalSession,
 } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
+import { logger } from '@/lib/logger';
 
 export default function UserSettingsPage() {
-  const { theme, setTheme, resolvedTheme } = useTheme();
+  const searchParams = useSearchParams();
+  const { setTheme, resolvedTheme } = useTheme();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [saving, setSaving] = useState(false);
@@ -22,10 +30,22 @@ export default function UserSettingsPage() {
   const [exporting, setExporting] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [billingLoading, setBillingLoading] = useState(false);
   const [plan, setPlan] = useState('free');
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const checkoutStatus = searchParams.get('checkout');
+    if (checkoutStatus === 'success') {
+      setMessage('Checkout completed. Your subscription status may take a moment to refresh.');
+      setError(null);
+    } else if (checkoutStatus === 'cancel') {
+      setMessage('Checkout was canceled.');
+      setError(null);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     async function loadSettings() {
@@ -36,7 +56,7 @@ export default function UserSettingsPage() {
         setEmail(profile.email);
         setPlan(profile.plan || 'free');
       } catch (err) {
-        console.error('Failed to load settings:', err);
+        logger.error('Failed to load settings', err);
         setError('Failed to load account settings.');
       } finally {
         setLoading(false);
@@ -51,16 +71,16 @@ export default function UserSettingsPage() {
       const status = await gmailGetStatus();
       setGmailStatus(status);
     } catch (err) {
-      console.error('Failed to load Gmail status:', err);
+      logger.error('Failed to load Gmail status', err);
     }
   }
 
   async function handleConnectGmail() {
     try {
       const { authorization_url } = await gmailGetAuthUrl();
-      window.open(authorization_url, '_blank', 'width=600,height=700');
+      window.open(authorization_url, '_blank', 'noopener,noreferrer,width=600,height=700');
     } catch (err) {
-      console.error('Failed to get Gmail auth URL:', err);
+      logger.error('Failed to get Gmail auth URL', err);
     }
   }
 
@@ -70,7 +90,7 @@ export default function UserSettingsPage() {
       await gmailDisconnect();
       setGmailStatus({ connected: false, email: null });
     } catch (err) {
-      console.error('Failed to disconnect Gmail:', err);
+      logger.error('Failed to disconnect Gmail', err);
     }
   }
 
@@ -82,10 +102,10 @@ export default function UserSettingsPage() {
       setMessage(null);
       const updatedUser = await updateProfile({ name });
       setName(updatedUser.name || '');
-      localStorage.setItem('user', JSON.stringify(updatedUser));
+      setCurrentUser(updatedUser);
       setMessage('Settings saved.');
     } catch (err) {
-      console.error('Failed to save settings:', err);
+      logger.error('Failed to save settings', err);
       setError(err instanceof Error ? err.message : 'Failed to save settings.');
     } finally {
       setSaving(false);
@@ -95,21 +115,15 @@ export default function UserSettingsPage() {
   async function handleExportData(format: 'json' | 'csv') {
     try {
       setExporting(true);
-      const token = localStorage.getItem('token') || '';
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/auth/export?format=${format}`,
-        { headers: { 'Authorization': `Bearer ${token}` } }
-      );
-      if (!response.ok) throw new Error('Export failed');
-      const blob = await response.blob();
+      const { blob, filename } = await exportUserData(format);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = format === 'json' ? 'neuravault-export.json' : 'neuravault-documents.csv';
+      a.download = filename;
       a.click();
       window.URL.revokeObjectURL(url);
     } catch (err) {
-      console.error('Export failed:', err);
+      logger.error('Export failed', err);
       alert('Failed to export data. Please try again.');
     } finally {
       setExporting(false);
@@ -126,29 +140,50 @@ export default function UserSettingsPage() {
     }
     try {
       setDeleting(true);
-      const token = localStorage.getItem('token') || '';
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/auth/delete-account`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ action: 'DELETE', email: email })
-        }
-      );
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.detail || 'Delete failed');
-      }
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      await deleteAccount(email);
       window.location.href = '/';
     } catch (err: any) {
       alert(err.message || 'Failed to delete account');
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function handleSignOutAllDevices() {
+    if (!confirm('Sign out all active sessions for this account?')) return;
+
+    try {
+      await logoutAllDevices();
+      window.location.href = '/login';
+    } catch (err) {
+      logger.error('Failed to sign out all devices', err);
+      setError(err instanceof Error ? err.message : 'Failed to sign out all devices.');
+    }
+  }
+
+  function handleChangePassword() {
+    window.location.href = '/forgot-password';
+  }
+
+  async function handleSubscriptionAction() {
+    try {
+      setBillingLoading(true);
+      setError(null);
+      setMessage(null);
+
+      if ((plan || 'free').toLowerCase() === 'free') {
+        const { checkout_url } = await createSubscriptionCheckout('pro', '/settings');
+        window.location.href = checkout_url;
+        return;
+      }
+
+      const { portal_url } = await createBillingPortalSession('/settings');
+      window.location.href = portal_url;
+    } catch (err) {
+      logger.error('Failed to open billing flow', err);
+      setError(err instanceof Error ? err.message : 'Failed to open billing settings.');
+    } finally {
+      setBillingLoading(false);
     }
   }
 
@@ -301,16 +336,21 @@ export default function UserSettingsPage() {
           </h2>
           <div className="flex items-center justify-between p-4 bg-primary/5 rounded-lg border border-primary/10">
             <div>
-              <p className="font-medium text-foreground">{plan.charAt(0).toUpperCase() + plan.slice(1)} Plan</p>
-              <p className="text-sm text-muted-foreground">
-                {plan === 'free'
-                  ? '100 searches/day, 1 vault, basic features'
+               <p className="font-medium text-foreground">{plan.charAt(0).toUpperCase() + plan.slice(1)} Plan</p>
+               <p className="text-sm text-muted-foreground">
+                 {plan === 'free'
+                  ? 'Core AI features with limited vault and document capacity'
                   : plan === 'pro'
-                    ? 'Higher limits, advanced AI features, and priority support'
+                    ? 'Expanded vault limits, advanced AI features, and priority support'
                     : 'Team collaboration and expanded workspace limits'}
-              </p>
-            </div>
-            <button className="text-sm text-primary hover:text-primary/80 font-medium transition-colors">
+               </p>
+             </div>
+            <button
+              onClick={handleSubscriptionAction}
+              disabled={billingLoading}
+              className="inline-flex items-center gap-2 rounded-lg border border-primary/20 px-4 py-2 text-sm font-medium text-primary transition-colors hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {billingLoading && <Loader2 className="h-4 w-4 animate-spin" />}
               {plan === 'free' ? 'Upgrade to Pro' : 'Manage Plan'}
             </button>
           </div>
@@ -344,11 +384,11 @@ export default function UserSettingsPage() {
             Security
           </h2>
           <div className="space-y-3">
-            <button className="btn-secondary w-full justify-start">
+            <button onClick={handleChangePassword} className="btn-secondary w-full justify-start">
               <Key className="w-4 h-4 mr-2" />
               Change Password
             </button>
-            <button className="btn-secondary w-full justify-start text-destructive hover:bg-destructive/10">
+            <button onClick={handleSignOutAllDevices} className="btn-secondary w-full justify-start text-destructive hover:bg-destructive/10">
               Sign Out All Devices
             </button>
           </div>

@@ -4,24 +4,12 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Brain, Eye, EyeOff, Loader2, ArrowRight, CheckCircle2, Mail, Lock, User, Sparkles, AlertCircle } from 'lucide-react';
-import { useTheme } from '@/lib/theme';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-
-interface RegisterResponse {
-  access_token: string;
-  user: {
-    id: string;
-    email: string;
-    name: string | null;
-    plan: string;
-  };
-}
+import { register, getCurrentUser } from '@/lib/api';
+import { logger } from '@/lib/logger';
+import { useSuccessToast, useErrorToast } from '@/components/Toast';
 
 export default function SignupPage() {
   const router = useRouter();
-  const { resolvedTheme } = useTheme();
-  const isDark = resolvedTheme === 'dark';
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,10 +19,12 @@ export default function SignupPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(false);
+  const showSuccess = useSuccessToast();
+  const showError = useErrorToast();
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (token) {
+    const user = getCurrentUser();
+    if (user) {
       router.push('/dashboard');
     }
   }, [router]);
@@ -74,25 +64,16 @@ export default function SignupPage() {
     setIsLoading(true);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, name }),
-      });
+      await register(email, password, name || undefined);
 
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.detail || 'Registration failed');
-      }
-
-      const data: RegisterResponse = await response.json();
-
-      localStorage.setItem('token', data.access_token);
-      localStorage.setItem('user', JSON.stringify(data.user));
-
+      logger.info('User registered successfully', undefined, { email });
+      showSuccess('Account created!', 'Welcome to Neuravault. Let\'s get started.');
       router.push('/dashboard');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed');
+      logger.error('Registration failed', err, { email });
+      const errorMessage = err instanceof Error ? err.message : 'Registration failed';
+      setError(errorMessage);
+      showError('Registration failed', errorMessage);
     } finally {
       setIsLoading(false);
     }
@@ -152,9 +133,11 @@ export default function SignupPage() {
                   </div>
                   <input
                     id="name"
+                    name="name"
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
+                    autoComplete="name"
                     className="block w-full pl-10 pr-4 py-2.5 border border-border rounded-xl bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-colors text-sm placeholder:text-muted-foreground"
                     placeholder="John Doe"
                   />
@@ -171,10 +154,12 @@ export default function SignupPage() {
                   </div>
                   <input
                     id="email"
+                    name="email"
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
+                    autoComplete="email"
                     className="block w-full pl-10 pr-4 py-2.5 border border-border rounded-xl bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-colors text-sm placeholder:text-muted-foreground"
                     placeholder="you@example.com"
                   />
@@ -191,16 +176,19 @@ export default function SignupPage() {
                   </div>
                   <input
                     id="password"
+                    name="password"
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
+                    autoComplete="new-password"
                     className="block w-full pl-10 pr-10 py-2.5 border border-border rounded-xl bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-colors text-sm placeholder:text-muted-foreground"
                     placeholder="Create a strong password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                     className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-foreground hover:text-foreground transition-colors"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -246,16 +234,19 @@ export default function SignupPage() {
                   </div>
                   <input
                     id="confirmPassword"
+                    name="confirm_password"
                     type={showConfirmPassword ? 'text' : 'password'}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     required
+                    autoComplete="new-password"
                     className="block w-full pl-10 pr-10 py-2.5 border border-border rounded-xl bg-background focus:ring-2 focus:ring-primary focus:border-primary transition-colors text-sm placeholder:text-muted-foreground"
                     placeholder="Confirm your password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                     className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-foreground hover:text-foreground transition-colors"
                   >
                     {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -322,16 +313,3 @@ export default function SignupPage() {
     </div>
   );
 }
-
-function TrustCard({ icon, title, description }: { icon: React.ReactNode; title: string; description: string }) {
-  return (
-    <div className="p-6 bg-card rounded-2xl border border-border shadow-sm hover:shadow-md transition-[background-color,border-color,box-shadow,transform,opacity,color] duration-300 hover:border-primary/20">
-      <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center text-primary mb-4">
-        {icon}
-      </div>
-      <h3 className="font-semibold text-foreground mb-2">{title}</h3>
-      <p className="text-muted-foreground text-sm leading-relaxed">{description}</p>
-    </div>
-  );
-}
-

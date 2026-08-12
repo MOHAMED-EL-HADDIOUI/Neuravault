@@ -8,7 +8,10 @@
     "start": "next start",
     "lint": "eslint src --ext .ts,.tsx",
     "test": "vitest",
-    "test:ci": "vitest run"
+    "test:ci": "vitest run",
+    "test:a11y": "cd e2e && npm install && npx playwright test tests/accessibility.spec.ts",
+    "test:e2e": "cd e2e && npm install && npx playwright test",
+    "test:e2e:ui": "cd e2e && npm install && npx playwright test --ui"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.17.0",
@@ -36,10 +39,11 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.2.0",
+    "@vitest/coverage-v8": "^4.1.4",
     "eslint": "^8.56.0",
     "eslint-config-next": "^15.0.0",
     "jsdom": "^29.0.1",
     "typescript": "^5.3.3",
-    "vitest": "^1.2.0"
+    "vitest": "^4.1.4"
   }
 }

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
+import { getCurrentUser, logout, type User as CurrentUser } from '@/lib/api';
 import { useAppStore } from '@/lib/store';
 import { ThemeToggle } from './ThemeToggle';
 import {
@@ -37,20 +38,16 @@ export default function PageLayout({
   const pathname = usePathname();
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
-  const [user, setUser] = useState<{ name?: string; email: string; avatar_url?: string } | null>(null);
+  const [user, setUser] = useState<CurrentUser | null>(null);
 
   const currentVault = useAppStore((state) => state.currentVault);
 
   useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
+    setUser(getCurrentUser());
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+  const handleLogout = async () => {
+    await logout();
     router.push('/login');
   };
 
@@ -67,7 +64,7 @@ export default function PageLayout({
   return (
     <div className="min-h-screen bg-background">
       {/* Top Navigation */}
-      <header className="bg-background border-b border-border sticky top-0 z-50">
+      <header className="bg-background border-b border-border sticky top-0 z-50" role="banner">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
             {/* Logo */}
@@ -79,7 +76,7 @@ export default function PageLayout({
             </div>
 
             {/* Desktop Navigation */}
-            <nav className="hidden md:flex items-center gap-1">
+            <nav className="hidden md:flex items-center gap-1" role="navigation" aria-label="Main navigation">
               <NavLink href="/dashboard" isActive={isActive('/dashboard')} icon={<Folder className="w-4 h-4" />}>
                 Dashboard
               </NavLink>
@@ -164,11 +161,11 @@ export default function PageLayout({
       )}
 
       {/* Main Content */}
-      <main className={`${fullWidth ? 'w-full' : 'max-w-7xl mx-auto'} px-4 sm:px-6 lg:px-8 py-8 flex-1`}>
+      <main id="main-content" className={`${fullWidth ? 'w-full' : 'max-w-7xl mx-auto'} px-4 sm:px-6 lg:px-8 py-8 flex-1`} role="main">
         {showSidebar ? (
           <div className="flex gap-8">
             <div className="flex-1 min-w-0">{children}</div>
-            <aside className="w-80 hidden lg:block">{sidebarContent}</aside>
+            <aside className="w-80 hidden lg:block" role="complementary" aria-label="Sidebar">{sidebarContent}</aside>
           </div>
         ) : (
           children

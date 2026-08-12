@@ -7,11 +7,12 @@ from datetime import datetime, timedelta
 import secrets
 import string
 
-from ...core.database import get_db
-from ...models.user import User
-from ...models.vault import Vault
-from ...models.vault_member import VaultMember, VaultShareInvite, MemberRole
-from ...api.v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.user import User
+from app.models.vault import Vault
+from app.models.vault_member import VaultMember, VaultShareInvite, MemberRole
+from app.api.v1.auth import get_current_user
+from app.api.deps import require_vault_access, require_vault_owner
 
 router = APIRouter(prefix="/collaboration", tags=["collaboration"])
 
@@ -95,41 +96,29 @@ async def get_vault_members(
     """
     Get all members of a vault with their roles.
     """
-    vault = db.query(Vault).filter(Vault.id == vault_id).first()
-    if not vault:
-        raise HTTPException(status_code=404, detail="Vault not found")
-
-    # Check access
-    if vault.user_id != current_user.id:
-        member = (
-            db.query(VaultMember)
-            .filter(
-                VaultMember.vault_id == vault_id, VaultMember.user_id == current_user.id
-            )
-            .first()
-        )
-        if not member:
-            raise HTTPException(status_code=403, detail="Access denied")
+    vault = require_vault_access(db, vault_id, current_user.id)
 
     # Get owner
     owner = db.query(User).filter(User.id == vault.user_id).first()
 
-    # Get members
-    members = db.query(VaultMember).filter(VaultMember.vault_id == vault_id).all()
+    # Get members with a JOIN to avoid N+1 queries
+    members_with_users = (
+        db.query(VaultMember, User)
+        .join(User, User.id == VaultMember.user_id)
+        .filter(VaultMember.vault_id == vault_id)
+        .all()
+    )
 
-    member_users = []
-    for m in members:
-        user = db.query(User).filter(User.id == m.user_id).first()
-        if user:
-            member_users.append(
-                {
-                    "user_id": str(user.id),
-                    "email": user.email,
-                    "name": user.name,
-                    "role": m.role.value,
-                    "joined_at": m.created_at.isoformat() if m.created_at else None,
-                }
-            )
+    member_users = [
+        {
+            "user_id": str(user.id),
+            "email": user.email,
+            "name": user.name,
+            "role": member.role.value,
+            "joined_at": member.created_at.isoformat() if member.created_at else None,
+        }
+        for member, user in members_with_users
+    ]
 
     return {
         "vault_id": str(vault_id),
@@ -150,15 +139,7 @@ async def invite_member(
     Invite a user to a vault via email.
     Only the vault owner can invite members.
     """
-    vault = db.query(Vault).filter(Vault.id == vault_id).first()
-    if not vault:
-        raise HTTPException(status_code=404, detail="Vault not found")
-
-    # Only owner can invite
-    if vault.user_id != current_user.id:
-        raise HTTPException(
-            status_code=403, detail="Only the vault owner can invite members"
-        )
+    vault = require_vault_owner(db, vault_id, current_user.id)
 
     # Validate role
     try:
@@ -271,15 +252,7 @@ async def update_member_role(
     Update a member's role in a vault.
     Only the vault owner can change roles.
     """
-    vault = db.query(Vault).filter(Vault.id == vault_id).first()
-    if not vault:
-        raise HTTPException(status_code=404, detail="Vault not found")
-
-    # Only owner can change roles
-    if vault.user_id != current_user.id:
-        raise HTTPException(
-            status_code=403, detail="Only the vault owner can change roles"
-        )
+    vault = require_vault_owner(db, vault_id, current_user.id)
 
     # Cannot change owner's role
     if user_id == vault.user_id:
@@ -326,10 +299,8 @@ async def remove_member(
         raise HTTPException(status_code=400, detail="Cannot remove the vault owner")
 
     # Only owner can remove members (or member can remove themselves)
-    if user_id != current_user.id and vault.user_id != current_user.id:
-        raise HTTPException(
-            status_code=403, detail="Only the vault owner can remove members"
-        )
+    if user_id != current_user.id:
+        require_vault_owner(db, vault_id, current_user.id)
 
     member = (
         db.query(VaultMember)
@@ -353,7 +324,7 @@ def check_vault_access(
     Dependency to check if a user has access to a vault.
     Returns True if access is granted, False otherwise.
     """
-    from ...core.database import SessionLocal
+    from app.core.database import SessionLocal
 
     db = SessionLocal()
     try:

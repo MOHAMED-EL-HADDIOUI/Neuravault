@@ -1,10 +1,13 @@
 import os
-from pathlib import Path
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime
 import logging
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +19,7 @@ class EmailTemplateRenderer:
                 os.path.dirname(os.path.dirname(__file__)), "templates"
             )
 
+        # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2 - FastAPI app (not Flask); autoescape enabled for html/xml templates
         self.env = Environment(
             loader=FileSystemLoader(template_dir),
             autoescape=select_autoescape(["html", "xml"]),
@@ -135,3 +139,52 @@ class EmailTemplateRenderer:
 
 
 renderer = EmailTemplateRenderer()
+
+
+def send_email(
+    to_email: str,
+    subject: str,
+    html_content: str,
+    text_content: Optional[str] = None,
+    from_email: Optional[str] = None
+) -> bool:
+    """
+    Send an email using SMTP.
+
+    Args:
+        to_email: Recipient email address
+        subject: Email subject
+        html_content: HTML content of the email
+        text_content: Plain-text alternative for email clients that block HTML
+        from_email: Sender email (defaults to settings.SMTP_FROM)
+
+    Returns:
+        True if email sent successfully, False otherwise
+    """
+    if not all([settings.SMTP_HOST, settings.SMTP_PORT, settings.SMTP_USER, settings.SMTP_PASS]):
+        logger.warning("SMTP not configured, skipping email send")
+        return False
+
+    try:
+        msg = MIMEMultipart('alternative')
+        msg['Subject'] = subject
+        msg['From'] = from_email or settings.SMTP_FROM
+        msg['To'] = to_email
+
+        if text_content:
+            msg.attach(MIMEText(text_content, 'plain'))
+
+        html_part = MIMEText(html_content, 'html')
+        msg.attach(html_part)
+
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
+            server.starttls()
+            server.login(settings.SMTP_USER, settings.SMTP_PASS)
+            server.send_message(msg)
+
+        logger.info(f"Email sent successfully to {to_email}")
+        return True
+
+    except Exception as e:
+        logger.error(f"Failed to send email to {to_email}: {str(e)}")
+        return False

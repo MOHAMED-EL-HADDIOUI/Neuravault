@@ -62,7 +62,7 @@ services:
     container_name: neuravault-backend
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "5000:8000"
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-neuravault}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-neuravault}
       REDIS_URL: redis://redis:6379/0
@@ -136,7 +136,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5000}
     depends_on:
       - backend
     volumes:

@@ -1,12 +1,12 @@
 import json
 import base64
-import httpx
 import logging
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
-from ..core.config import settings
-from ..models.user import User
+from app.core.config import settings
+from app.core.timeouts import create_async_client
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ def get_authorization_url(state: str) -> str:
 
 
 async def exchange_code_for_tokens(code: str) -> Optional[Dict[str, Any]]:
-    async with httpx.AsyncClient() as client:
+    async with create_async_client(timeout="fast") as client:
         try:
             response = await client.post(
                 "https://oauth2.googleapis.com/token",
@@ -53,7 +53,7 @@ async def exchange_code_for_tokens(code: str) -> Optional[Dict[str, Any]]:
 
 
 async def refresh_access_token(refresh_token: str) -> Optional[Dict[str, Any]]:
-    async with httpx.AsyncClient() as client:
+    async with create_async_client(timeout="fast") as client:
         try:
             response = await client.post(
                 "https://oauth2.googleapis.com/token",
@@ -83,7 +83,7 @@ async def get_gmail_messages(
         "orderBy": "desc",
     }
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with create_async_client(timeout="default") as client:
         try:
             list_resp = await client.get(
                 "https://gmail.googleapis.com/gmail/v1/users/me/messages",
@@ -170,8 +170,7 @@ async def fetch_and_ingest_emails(
     if not messages and refresh_token:
         new_token = await refresh_access_token(refresh_token)
         if new_token:
-            user.gmail_token = new_token
-            db.commit()
+            update_gmail_token(db, user, new_token)
             messages = await get_gmail_messages(
                 access_token=new_token.get("access_token", ""),
                 max_results=max_results,

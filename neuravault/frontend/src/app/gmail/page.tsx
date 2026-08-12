@@ -10,10 +10,11 @@ import {
   Inbox, Send, Clock, Eye, EyeOff, Trash2, Check
 } from 'lucide-react';
 import {
-  gmailGetAuthUrl, gmailGetStatus, gmailDisconnect, gmailFetchEmails,
+  getAccessibleVaults, getCurrentUser, gmailGetAuthUrl, gmailGetStatus, gmailDisconnect, gmailFetchEmails,
   gmailIngestEmails, GmailEmail, GmailStatus
 } from '@/lib/api';
 import { useAppStore } from '@/lib/store';
+import { logger } from '@/lib/logger';
 
 export default function GmailIntegrationPage() {
   const router = useRouter();
@@ -34,7 +35,7 @@ export default function GmailIntegrationPage() {
       const response = await gmailFetchEmails(20, 30);
       setEmails(response.emails || []);
     } catch (error) {
-      console.error('Failed to fetch emails:', error);
+      logger.error('Failed to fetch emails', error);
       setFeedback({ type: 'error', message: 'Failed to fetch Gmail messages.' });
     } finally {
       setIsFetching(false);
@@ -51,7 +52,7 @@ export default function GmailIntegrationPage() {
         await loadEmails();
       }
     } catch (error) {
-      console.error('Failed to load Gmail status:', error);
+      logger.error('Failed to load Gmail status', error);
       setFeedback({ type: 'error', message: 'Failed to load Gmail status.' });
     } finally {
       setIsLoading(false);
@@ -59,21 +60,19 @@ export default function GmailIntegrationPage() {
   }, [loadEmails]);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) {
+    const currentUser = getCurrentUser();
+    if (!currentUser) {
       router.push('/login');
       return;
     }
 
-    const userVaults = localStorage.getItem('userVaults');
-    if (userVaults) {
-      const vaults = JSON.parse(userVaults);
+    void (async () => {
+      const vaults = await getAccessibleVaults().catch(() => []);
       if (vaults.length > 0) {
-        setVaultId(vaults[0].id);
+        setVaultId(vaults[0].vault_id);
       }
-    }
-
-    void loadGmailStatus();
+      await loadGmailStatus();
+    })();
   }, [loadGmailStatus, router]);
 
   const handleConnect = async () => {
@@ -82,7 +81,7 @@ export default function GmailIntegrationPage() {
       const response = await gmailGetAuthUrl();
       window.location.href = response.authorization_url;
     } catch (error) {
-      console.error('Failed to connect Gmail:', error);
+      logger.error('Failed to connect Gmail', error);
       setFeedback({ type: 'error', message: 'Failed to connect Gmail. Please try again.' });
       setIsConnecting(false);
     }
@@ -97,7 +96,7 @@ export default function GmailIntegrationPage() {
       setEmails([]);
       setFeedback({ type: 'success', message: 'Gmail account disconnected.' });
     } catch (error) {
-      console.error('Failed to disconnect Gmail:', error);
+      logger.error('Failed to disconnect Gmail', error);
       setFeedback({ type: 'error', message: 'Failed to disconnect Gmail.' });
     }
   };
@@ -109,8 +108,7 @@ export default function GmailIntegrationPage() {
       setIsIngesting(true);
       const response = await gmailIngestEmails(
         vaultId,
-        Array.from(selectedEmails),
-        selectedEmails.size
+        Array.from(selectedEmails)
       );
       setFeedback({
         type: 'success',
@@ -119,7 +117,7 @@ export default function GmailIntegrationPage() {
       setSelectedEmails(new Set());
       router.push(`/vault/${vaultId}/documents`);
     } catch (error) {
-      console.error('Failed to ingest emails:', error);
+      logger.error('Failed to ingest emails', error, { vaultId, emailCount: selectedEmails.size });
       setFeedback({ type: 'error', message: 'Failed to import selected emails.' });
     } finally {
       setIsIngesting(false);
@@ -144,7 +142,7 @@ export default function GmailIntegrationPage() {
     });
   };
 
-  const user = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('user') || '{}') : {};
+  const user = getCurrentUser();
 
   if (isLoading) {
     return (
@@ -192,7 +190,7 @@ export default function GmailIntegrationPage() {
       </header>
 
       {/* Main Content */}
-      <main className="p-4 sm:p-6 lg:p-8">
+      <main id="main-content" role="main" className="p-4 sm:p-6 lg:p-8">
         <div className="max-w-6xl mx-auto space-y-6">
           {feedback && (
             <div
@@ -402,4 +400,3 @@ export default function GmailIntegrationPage() {
     </div>
   );
 }
-

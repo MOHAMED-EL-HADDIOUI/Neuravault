@@ -1,14 +1,15 @@
+import asyncio
 from celery import Task
-from ..workers.celery_app import celery_app
-from ..services.ingestion import IngestionService
-from ..services.embedding import embedding_service
-from ..core.database import SessionLocal
-from ..models.document import Document, DocumentStatus
-from ..models.chunk import Chunk
+from app.workers.celery_app import celery_app
+from app.services.ingestion import IngestionService
+from app.services.embedding import embedding_service
+from app.core.database import SessionLocal
+from app.models.document import Document, DocumentStatus
+from app.models.chunk import Chunk
 import uuid
 
 
-@celery_app.task(bind=True, queue="ingestion")
+@celery_app.task(bind=True, queue="ingestion", max_retries=3, default_retry_delay=60)
 def process_document_task(self, document_id: str):
     """
     Celery task to process a document asynchronously.
@@ -21,11 +22,11 @@ def process_document_task(self, document_id: str):
             return {"error": "Document not found"}
 
         ingestion_service = IngestionService(db)
-        ingestion_service.process_document(document)
+        asyncio.run(ingestion_service.process_document(document))
 
         return {
             "document_id": document_id,
-            "status": document.status,
+            "status": document.status.value if hasattr(document.status, 'value') else str(document.status),
             "chunks_created": db.query(Chunk)
             .filter(Chunk.document_id == document_id)
             .count(),
@@ -35,6 +36,10 @@ def process_document_task(self, document_id: str):
             {"status": DocumentStatus.FAILED, "error_message": str(e)}
         )
         db.commit()
+        try:
+            self.retry(exc=e)
+        except self.MaxRetriesExceededError:
+            pass
         return {"error": str(e)}
     finally:
         db.close()
@@ -73,7 +78,7 @@ def build_knowledge_graph_task(self, vault_id: str, threshold: float = 0.75):
     Celery task to build knowledge graph for a vault.
     Runs periodically or on demand.
     """
-    from ..services.graph import GraphService
+    from app.services.graph import GraphService
 
     db = SessionLocal()
     try:
@@ -92,7 +97,7 @@ def auto_tag_vault_task(self, vault_id: str, n_clusters: int = 20):
     """
     Celery task to auto-generate tags for a vault.
     """
-    from ..services.tagging import TaggingService
+    from app.services.tagging import TaggingService
 
     db = SessionLocal()
     try:
@@ -112,9 +117,9 @@ def send_weekly_digest_task(self, user_id: str):
     Celery task to send weekly knowledge digest email to a user.
     Runs every Monday at 9 AM via celery-beat schedule.
     """
-    from ..services.notification import NotificationService
-    from ..services.email_template import EmailTemplateRenderer
-    from ..models.user import User
+    from app.services.notification import NotificationService
+    from app.services.email_template import EmailTemplateRenderer
+    from app.models.user import User
     from datetime import datetime, timedelta
     import logging
 
@@ -170,9 +175,9 @@ def send_monthly_digest_task(self, user_id: str):
     Celery task to send monthly knowledge report email.
     Runs on the 1st of each month via celery-beat schedule.
     """
-    from ..services.notification import NotificationService
-    from ..services.email_template import EmailTemplateRenderer
-    from ..models.user import User
+    from app.services.notification import NotificationService
+    from app.services.email_template import EmailTemplateRenderer
+    from app.models.user import User
     from datetime import datetime
     import calendar
     import logging

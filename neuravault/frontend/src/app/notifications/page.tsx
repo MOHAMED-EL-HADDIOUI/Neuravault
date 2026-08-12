@@ -7,6 +7,7 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 import {
   getAccessibleVaults,
   getContradictions,
+  getCurrentUser,
   getDigestPreview,
   getNotifications as getVaultNotifications,
   getTopicTimeline,
@@ -27,6 +28,7 @@ import {
   ChevronRight,
   AlertCircle,
 } from 'lucide-react';
+import { logger } from '@/lib/logger';
 
 type NotificationType =
   | 'contradiction'
@@ -271,7 +273,7 @@ export default function NotificationsPage() {
 
       setNotifications(merged);
     } catch (error) {
-      console.error('Failed to load notifications:', error);
+      logger.error('Failed to load notifications', error);
       setLoadError('Failed to load notifications. Please try again.');
     } finally {
       setIsLoading(false);
@@ -279,8 +281,7 @@ export default function NotificationsPage() {
   }, []);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) {
+    if (!getCurrentUser()) {
       router.push('/login');
       return;
     }
@@ -429,7 +430,7 @@ export default function NotificationsPage() {
         </div>
       </header>
 
-      <main className="p-4 sm:p-6 lg:p-8">
+      <main id="main-content" role="main" className="p-4 sm:p-6 lg:p-8">
         <div className="mx-auto max-w-4xl space-y-6">
           {loadError && (
             <div

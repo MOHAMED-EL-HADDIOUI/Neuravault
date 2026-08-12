@@ -3,8 +3,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 import numpy as np
 from sklearn.cluster import KMeans
-from ..models.chunk import Chunk
-from ..models.tag import Tag, DocumentTag
+from app.models.chunk import Chunk
+from app.models.tag import Tag, DocumentTag
 from .embedding import embedding_service
 
 class TaggingService:

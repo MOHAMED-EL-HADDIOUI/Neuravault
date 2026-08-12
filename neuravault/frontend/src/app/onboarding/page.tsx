@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Brain, ArrowRight, ArrowLeft, Check, Upload, Link as LinkIcon, FileText, Mail, Loader2, Search } from 'lucide-react';
 import { createVault } from '@/lib/api';
+import { logger } from '@/lib/logger';
 
 interface OnboardingStep {
   title: string;
@@ -48,7 +49,7 @@ export default function OnboardingPage() {
       const vault = await createVault(vaultName, vaultDescription || undefined);
       router.push(`/vault/${vault.id}`);
     } catch (err) {
-      console.error('Failed to create vault:', err);
+      logger.error('Failed to create vault', err, { vaultName });
     } finally {
       setIsLoading(false);
     }
@@ -56,12 +57,12 @@ export default function OnboardingPage() {
 
   const handleGmailConnect = () => {
     // Gmail OAuth flow would go here
-    console.log('Connecting Gmail...');
+    logger.info('Gmail connection initiated');
   };
 
   const handleInstallExtension = () => {
     // Download extension
-    console.log('Installing extension...');
+    logger.info('Extension installation initiated');
   };
 
   const renderStep = () => {

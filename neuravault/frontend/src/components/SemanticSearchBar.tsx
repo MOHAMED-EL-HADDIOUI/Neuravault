@@ -5,6 +5,9 @@ import { searchVault, SearchResult } from '@/lib/api';
 import { useAppStore } from '@/lib/store';
 import { Search, X, Sparkles, Clock, ArrowRight, FileText, Loader2 } from 'lucide-react';
 import { SearchResultsSkeleton } from './Skeletons';
+import { highlightSearchTerms, extractSnippet } from '@/lib/highlight';
+import { logger } from '@/lib/logger';
+import { useSuccessToast, useErrorToast } from './Toast';
 
 interface Props {
   vaultId: string;
@@ -17,9 +20,13 @@ export function SemanticSearchBar({ vaultId, onResultsChange }: Props) {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [isFocused, setIsFocused] = useState(false);
+  const [showRecent, setShowRecent] = useState(false);
   const setSearchResults = useAppStore((state) => state.setSearchResults);
   const inputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const showSuccess = useSuccessToast();
+  const showError = useErrorToast();
 
   // Keyboard shortcut: Ctrl+K or Cmd+K to focus search
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
@@ -33,6 +40,23 @@ export function SemanticSearchBar({ vaultId, onResultsChange }: Props) {
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(event.target as Node) &&
+        !inputRef.current?.contains(event.target as Node)
+      ) {
+        setShowRecent(false);
+        setIsFocused(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Load recent searches from localStorage
   useEffect(() => {
@@ -59,8 +83,15 @@ export function SemanticSearchBar({ vaultId, onResultsChange }: Props) {
       setSearchResults(searchResults);
       onResultsChange?.(searchResults);
       saveRecentSearch(query);
+
+      if (searchResults.length === 0) {
+        showError('No results found', 'Try different keywords or upload more content.');
+      } else {
+        showSuccess('Search complete', `Found ${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`);
+      }
     } catch (error) {
-      console.error('Search failed:', error);
+      logger.apiError('/search', error, { query, vaultId });
+      showError('Search failed', 'Unable to search your vault. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -98,12 +129,14 @@ export function SemanticSearchBar({ vaultId, onResultsChange }: Props) {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onFocus={() => setIsFocused(true)}
-            onBlur={() => setIsFocused(false)}
+            onFocus={() => {
+              setIsFocused(true);
+              setShowRecent(true);
+            }}
             placeholder="Search your knowledge vault semantically…"
             aria-describedby="search-hint"
             autoComplete="off"
-            className="w-full pl-12 pr-24 py-4 text-base md:text-[16px] border-2 border-border rounded-2xl bg-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 focus-visible:border-primary focus-visible:ring-4 focus-visible:ring-primary/10 transition-[border-color,box-shadow] shadow-sm placeholder:text-muted-foreground"
+            className="w-full pl-12 pr-24 py-4 text-[16px] border-2 border-border rounded-2xl bg-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 focus-visible:border-primary focus-visible:ring-4 focus-visible:ring-primary/10 transition-[border-color,box-shadow] shadow-sm placeholder:text-muted-foreground"
           />
           {/* Keyboard shortcut hint for screen readers */}
           <span id="search-hint" className="sr-only">
@@ -138,8 +171,8 @@ export function SemanticSearchBar({ vaultId, onResultsChange }: Props) {
         </div>
 
         {/* Recent Searches Dropdown */}
-        {isFocused && recentSearches.length > 0 && !query && !results.length && (
-          <div className="absolute top-full left-0 right-0 mt-2 bg-card rounded-xl border border-border shadow-xl p-2 z-10">
+        {showRecent && recentSearches.length > 0 && !query && !results.length && (
+          <div ref={dropdownRef} className="absolute top-full left-0 right-0 mt-2 bg-card rounded-xl border border-border shadow-xl p-2 z-10">
             <div className="px-3 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Recent Searches
             </div>
@@ -148,6 +181,7 @@ export function SemanticSearchBar({ vaultId, onResultsChange }: Props) {
                 key={index}
                 onClick={() => {
                   setQuery(search);
+                  setShowRecent(false);
                   inputRef.current?.focus();
                 }}
                 className="w-full px-3 py-2 text-left text-sm text-foreground hover:bg-muted rounded-lg flex items-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
@@ -209,7 +243,21 @@ export function SemanticSearchBar({ vaultId, onResultsChange }: Props) {
                       {result.document_title || 'Untitled'}
                     </h3>
                     <p className="text-sm text-muted-foreground leading-relaxed line-clamp-3">
-                      {result.content}
+                      {highlightSearchTerms(
+                        extractSnippet(result.content, query, 100),
+                        query
+                      ).map((segment, segmentIndex) => (
+                        segment.isMatch ? (
+                          <mark
+                            key={`${result.chunk_id}-${segmentIndex}`}
+                            className="bg-yellow-200 dark:bg-yellow-900/50 px-0.5 rounded"
+                          >
+                            {segment.text}
+                          </mark>
+                        ) : (
+                          <span key={`${result.chunk_id}-${segmentIndex}`}>{segment.text}</span>
+                        )
+                      ))}
                     </p>
                   </div>
                   <div className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -226,4 +274,3 @@ export function SemanticSearchBar({ vaultId, onResultsChange }: Props) {
     </div>
   );
 }
-

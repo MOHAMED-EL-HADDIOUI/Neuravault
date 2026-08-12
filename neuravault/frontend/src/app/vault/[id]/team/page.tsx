@@ -10,6 +10,7 @@ import {
   Activity, TrendingUp, FileText, Loader2, AlertCircle, XCircle,
   CheckCircle2, ArrowRight, Calendar, Clock, BarChart3, Award
 } from 'lucide-react';
+import { logger } from '@/lib/logger';
 
 export default function TeamCollaborationPage() {
   const params = useParams();
@@ -43,7 +44,7 @@ export default function TeamCollaborationPage() {
       setTeamActivity(activity);
       setLeaderboard(leader);
     } catch (error) {
-      console.error('Failed to load team data:', error);
+      logger.error('Failed to load team data', error, { vaultId });
     } finally {
       setIsLoading(false);
     }
@@ -64,7 +65,7 @@ export default function TeamCollaborationPage() {
       setInviteRole('viewer');
       await loadTeamData();
     } catch (error) {
-      console.error('Failed to invite:', error);
+      logger.error('Failed to invite member', error, { vaultId, inviteEmail });
       alert('Failed to send invitation. Please try again.');
     } finally {
       setIsInviting(false);
@@ -76,7 +77,7 @@ export default function TeamCollaborationPage() {
       await updateMemberRole(vaultId, userId, newRole);
       await loadTeamData();
     } catch (error) {
-      console.error('Failed to update role:', error);
+      logger.error('Failed to update role', error, { vaultId, memberId, newRole });
     }
   };
 
@@ -87,7 +88,7 @@ export default function TeamCollaborationPage() {
       await removeMember(vaultId, userId);
       await loadTeamData();
     } catch (error) {
-      console.error('Failed to remove member:', error);
+      logger.error('Failed to remove member', error, { vaultId, memberId });
     }
   };
 

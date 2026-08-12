@@ -1,0 +1,45 @@
+Contact: security@neuravault.com
+Expires: 2027-12-31T23:59:59.000Z
+Preferred-Languages: en
+Canonical: https://neuravault.com/.well-known/security.txt
+Policy: https://neuravault.com/security-policy
+Acknowledgments: https://neuravault.com/security-acknowledgments
+
+# Neuravault Security Vulnerability Disclosure
+
+We take security seriously. If you discover a security vulnerability, please report it responsibly.
+
+## Reporting Guidelines
+
+1. DO NOT publicly disclose the vulnerability before we've had a chance to address it
+2. Provide detailed information about the vulnerability
+3. Include steps to reproduce if possible
+4. Allow reasonable time for us to respond and fix the issue
+
+## Scope
+
+In scope:
+- Authentication and authorization bypasses
+- SQL injection, XSS, CSRF vulnerabilities
+- Remote code execution
+- Data exposure or leakage
+- SSRF and other injection attacks
+- Cryptographic weaknesses
+
+Out of scope:
+- Social engineering attacks
+- Physical attacks
+- Denial of service attacks
+- Issues in third-party dependencies (report to the maintainer)
+
+## Response Timeline
+
+- Initial response: Within 48 hours
+- Status update: Within 7 days
+- Fix timeline: Depends on severity (critical: 7 days, high: 30 days, medium: 90 days)
+
+## Recognition
+
+We maintain a security acknowledgments page to recognize researchers who help us improve security.
+
+Thank you for helping keep Neuravault secure!

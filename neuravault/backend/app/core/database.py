@@ -1,6 +1,7 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session, declarative_base
 from .config import settings
+from .query_logging import setup_query_logging
 
 SQLALCHEMY_DATABASE_URL = settings.DATABASE_URL
 
@@ -13,7 +14,11 @@ engine = create_engine(
     # SECURITY: NEVER echo SQL — can leak secrets in logs in any environment
     echo=False,
     pool_timeout=30,
+    pool_recycle=3600,  # Recycle connections after 1 hour
 )
+
+# Set up query performance logging (dev only)
+setup_query_logging()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

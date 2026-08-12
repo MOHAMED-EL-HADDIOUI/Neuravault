@@ -1,8 +1,8 @@
 from typing import List, Dict, Any, Optional, Tuple
 import numpy as np
 from sqlalchemy.orm import Session
-from ..models.chunk import Chunk
-from ..models.document import Document, DocumentStatus
+from app.models.chunk import Chunk
+from app.models.document import Document, DocumentStatus
 from .embedding import embedding_service
 
 
@@ -129,7 +129,7 @@ class ContradictionService:
         import re
 
         # Extract dates from text
-        date_pattern = r"\b(19|20)\d{2}\b"
+        date_pattern = r"\b((?:19|20)\d{2})\b"
         dates1 = set(re.findall(date_pattern, doc1.raw_text or ""))
         dates2 = set(re.findall(date_pattern, doc2.raw_text or ""))
 
@@ -264,4 +264,5 @@ class ContradictionService:
         ]
 
 
-contradiction_service = ContradictionService
+def get_contradiction_service(db: Session) -> ContradictionService:
+    return ContradictionService(db)

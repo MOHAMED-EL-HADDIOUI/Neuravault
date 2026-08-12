@@ -3,12 +3,12 @@ from sqlalchemy.orm import Session
 from uuid import UUID
 from typing import List, Optional, Dict, Any
 
-from ...core.database import get_db
-from ...models.user import User
-from ...models.tag import Tag, DocumentTag
-from ...services.tagging import TaggingService
-from ...api.deps import require_vault_access
-from ..v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.user import User
+from app.models.tag import Tag, DocumentTag
+from app.services.tagging import TaggingService
+from app.api.deps import require_vault_access
+from app.api.v1.auth import get_current_user
 
 router = APIRouter(prefix="/tags", tags=["tags"])
 

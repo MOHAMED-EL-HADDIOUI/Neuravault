@@ -28,7 +28,7 @@ A browser extension for saving web content directly to your Neuravault knowledge
 ## Configuration
 
 1. Click the extension icon in your toolbar
-2. Sign in with your Neuravault account
+2. Sign in directly in the popup, or open the web app login page
 3. Select your default vault for saving clips
 4. Start clipping!
 
@@ -70,15 +70,14 @@ chrome-extension/
 ## API Integration
 
 The extension communicates with the Neuravault API at:
-- Development: `http://localhost:8000`
+- Development: `http://localhost:5000`
 - Production: `https://api.neuravault.app`
 
 Endpoints used:
-- `POST /api/v1/auth/me` - Get current user
-- `GET /api/v1/vaults/user/{id}` - List user vaults
-- `POST /api/v1/webclip/clip` - Create web clip
-- `POST /api/v1/documents/url` - Create document from URL
-- `POST /api/v1/documents/note` - Create note document
+- `GET /api/v1/auth/me` - Get current user
+- `GET /api/v1/vaults/accessible` - List vaults the current user can save into
+- `POST /api/v1/webclip` - Save a full page or selected text as a clipped document
+- `POST /api/v1/documents/note?vault_id=...` - Create a quick note document
 
 ## Development
 

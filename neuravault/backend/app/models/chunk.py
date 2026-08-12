@@ -4,7 +4,7 @@ from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
 import uuid
 from datetime import datetime
-from ..core.database import Base
+from app.core.database import Base
 
 
 class Chunk(Base):
@@ -40,4 +40,7 @@ class Chunk(Base):
     )
 
     # IVFFlat index for cosine similarity search (created via SQL migration)
-    __table_args__ = (Index("idx_chunks_vault_created", "vault_id", "created_at"),)
+    __table_args__ = (
+        Index("idx_chunks_vault_created", "vault_id", "created_at"),
+        Index("idx_chunks_vault_document", "vault_id", "document_id"),
+    )

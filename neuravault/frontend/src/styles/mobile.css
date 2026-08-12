@@ -1,0 +1,97 @@
+/* Mobile-optimized styles for touch targets and responsive design */
+
+/* Ensure all interactive elements meet 44x44px minimum touch target */
+.touch-target {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.touch-target-lg {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+/* Mobile-specific improvements */
+@media (max-width: 768px) {
+  /* Increase button sizes on mobile */
+  button,
+  a[role="button"],
+  [role="button"] {
+    min-height: 44px;
+    padding: 0.75rem 1rem;
+  }
+
+  /* Larger tap targets for icons */
+  button svg,
+  a svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  /* Improve form inputs on mobile */
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="search"],
+  textarea,
+  select {
+    min-height: 48px;
+    font-size: 16px; /* Prevents zoom on iOS */
+    padding: 0.75rem 1rem;
+  }
+
+  /* Better spacing for mobile */
+  .mobile-spacing {
+    padding: 1rem;
+  }
+
+  /* Larger modal close buttons */
+  [aria-label*="Close"],
+  [aria-label*="close"] {
+    min-width: 48px;
+    min-height: 48px;
+  }
+
+  /* Improve card tap targets */
+  .card-link {
+    padding: 1rem;
+  }
+
+  /* Better navigation on mobile */
+  nav a,
+  nav button {
+    min-height: 48px;
+    padding: 0.75rem 1rem;
+  }
+}
+
+/* Improve focus visibility for keyboard navigation */
+*:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+}
+
+/* Better active states for touch */
+@media (hover: none) {
+  button:active,
+  a:active {
+    transform: scale(0.98);
+    transition: transform 0.1s;
+  }
+}
+
+/* Prevent text selection on buttons */
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Improve scrolling on mobile */
+@media (max-width: 768px) {
+  .scroll-container {
+    -webkit-overflow-scrolling: touch;
+    scroll-behavior: smooth;
+  }
+}

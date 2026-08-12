@@ -45,11 +45,25 @@ export function truncate(str: string, length: number): string {
 
 export function highlightMatches(text: string, query: string): string {
   if (!query.trim()) return text;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return text.replace(
-    new RegExp(`(${escaped})`, 'gi'),
-    '<mark class="bg-yellow-200 dark:bg-yellow-600 text-foreground rounded px-0.5">$1</mark>'
-  );
+  const term = query.toLowerCase();
+  const lowerText = text.toLowerCase();
+  const parts: string[] = [];
+  let lastIndex = 0;
+  let index = lowerText.indexOf(term);
+  while (index !== -1) {
+    if (index > lastIndex) {
+      parts.push(text.slice(lastIndex, index));
+    }
+    parts.push(
+      `<mark class="bg-yellow-200 dark:bg-yellow-600 text-foreground rounded px-0.5">${text.slice(index, index + term.length)}</mark>`
+    );
+    lastIndex = index + term.length;
+    index = lowerText.indexOf(term, lastIndex);
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts.length > 0 ? parts.join('') : text;
 }
 
 export function getSourceIcon(sourceType: string): string {

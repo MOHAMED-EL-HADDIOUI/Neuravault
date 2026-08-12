@@ -14,7 +14,7 @@ from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
 import uuid
 from datetime import datetime
-from ..core.database import Base
+from app.core.database import Base
 
 
 class Tag(Base):

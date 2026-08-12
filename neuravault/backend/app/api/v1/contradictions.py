@@ -2,11 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from uuid import UUID
 
-from ...core.database import get_db
-from ...models.user import User
-from ...services.contradiction import ContradictionService
-from ...api.deps import require_vault_access, require_document_access
-from ..v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.user import User
+from app.services.contradiction import ContradictionService
+from app.api.deps import require_vault_access, require_document_access
+from app.api.v1.auth import get_current_user
 
 router = APIRouter(prefix="/contradictions", tags=["contradictions"])
 

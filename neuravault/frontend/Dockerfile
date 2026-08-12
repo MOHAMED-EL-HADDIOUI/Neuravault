@@ -14,6 +14,11 @@ COPY . .
 # Build the app
 RUN npm run build
 
+# Create non-root user and grant ownership of application files
+RUN addgroup -g 1000 neuravault && adduser -D -u 1000 -G neuravault neuravault && chown -R neuravault:neuravault /app
+
+USER neuravault
+
 EXPOSE 3000
 
 CMD ["npm", "start"]

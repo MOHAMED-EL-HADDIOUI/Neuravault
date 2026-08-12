@@ -26,6 +26,7 @@ import {
   getCurrentUser,
   getCurrentProfile,
   getProfileStats,
+  setCurrentUser,
   updateProfile,
   type UserProfile,
   type UserStats,
@@ -94,8 +95,7 @@ export default function ProfilePage() {
         avatar_url: avatarUrl,
       });
 
-      // Update localStorage
-      localStorage.setItem('user', JSON.stringify(updatedUser));
+      setCurrentUser(updatedUser);
 
       setSuccess('Profile updated successfully!');
       setTimeout(() => setSuccess(null), 3000);
@@ -391,10 +391,10 @@ export default function ProfilePage() {
               <div className="bg-gradient-to-br from-primary to-purple-600 rounded-xl shadow-lg p-6 text-white">
                 <h3 className="font-semibold text-lg mb-2">Upgrade to Pro</h3>
                 <p className="text-sm text-white/80 mb-4">
-                  Unlock unlimited vaults, YouTube ingestion, and priority support.
+                  Unlock more vaults, YouTube ingestion, contradiction detection, and priority support.
                 </p>
                 <Link
-                  href="/settings?tab=subscription"
+                  href="/settings"
                   className="inline-flex items-center gap-2 px-4 py-2 bg-white text-primary-foreground rounded-lg font-medium hover:bg-white/90 transition-colors"
                 >
                   <CreditCard className="w-4 h-4" />

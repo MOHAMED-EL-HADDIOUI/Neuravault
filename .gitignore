@@ -67,6 +67,11 @@ logs/
 # Temporary files
 *.tmp
 *.temp
+*.stackdump
+package.json.new
+
+# Accidental nested project copy
+neuravault/frontend/neuravault/
 
 # Claude/AI tools (optional - remove if you want to keep)
 .agent/

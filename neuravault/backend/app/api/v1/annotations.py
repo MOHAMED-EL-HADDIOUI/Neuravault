@@ -4,12 +4,12 @@ from pydantic import BaseModel
 from typing import List, Optional
 from uuid import UUID
 
-from ...core.database import get_db
-from ...models.user import User
-from ...models.document import Document
-from ...models.annotation import Annotation, AnnotationReaction
-from ...models.vault_member import VaultMember
-from ...api.v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.user import User
+from app.models.document import Document
+from app.models.annotation import Annotation, AnnotationReaction
+from app.models.vault_member import VaultMember
+from app.api.v1.auth import get_current_user
 
 router = APIRouter(prefix="/annotations", tags=["annotations"])
 

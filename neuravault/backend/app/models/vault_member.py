@@ -11,7 +11,7 @@ from sqlalchemy.orm import relationship
 import uuid
 from datetime import datetime
 import enum
-from ..core.database import Base
+from app.core.database import Base
 
 
 class MemberRole(enum.Enum):

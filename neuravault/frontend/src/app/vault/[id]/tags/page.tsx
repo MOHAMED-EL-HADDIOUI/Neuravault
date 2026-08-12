@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { getVaultTags, createTag, deleteTag, autoGenerateTags } from '@/lib/api';
 import PageWrapper from '@/components/PageWrapper';
+import { logger } from '@/lib/logger';
 
 interface TagItem {
   id: string;
@@ -34,7 +35,7 @@ export default function TagsPage() {
       const tagList = await getVaultTags(vaultId);
       setTags(tagList);
     } catch (err) {
-      console.error('Failed to load tags:', err);
+      logger.error('Failed to load tags', err, { vaultId });
     } finally {
       setIsLoading(false);
     }
@@ -52,7 +53,7 @@ export default function TagsPage() {
       await autoGenerateTags(vaultId);
       await loadTags();
     } catch (err) {
-      console.error('Failed to auto-generate tags:', err);
+      logger.error('Failed to auto-generate tags', err, { vaultId });
     } finally {
       setIsGenerating(false);
     }
@@ -72,7 +73,7 @@ export default function TagsPage() {
       setShowCreateModal(false);
       await loadTags();
     } catch (err) {
-      console.error('Failed to create tag:', err);
+      logger.error('Failed to create tag', err, { vaultId, tagName: newTagName });
     }
   };
 
@@ -83,7 +84,7 @@ export default function TagsPage() {
       await deleteTag(tagId);
       await loadTags();
     } catch (err) {
-      console.error('Failed to delete tag:', err);
+      logger.error('Failed to delete tag', err, { vaultId, tagId });
     }
   };
 

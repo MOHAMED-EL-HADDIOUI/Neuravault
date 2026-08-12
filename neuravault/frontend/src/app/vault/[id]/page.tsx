@@ -8,9 +8,10 @@ import {
   Settings, FileText, Tag, Plus, FolderOpen, Clock,
   Loader2, Brain, LayoutGrid, List
 } from 'lucide-react';
-import { createNote, ingestFromUrl, listDocuments, uploadDocument } from '@/lib/api';
+import { createNote, getCurrentUser, ingestFromUrl, listDocuments, uploadDocument } from '@/lib/api';
 import { useAppStore } from '@/lib/store';
 import PageWrapper from '@/components/PageWrapper';
+import { logger } from '@/lib/logger';
 
 interface Document {
   id: string;
@@ -41,16 +42,13 @@ export default function VaultPage() {
 
   useEffect(() => {
     // Check authentication
-    const token = localStorage.getItem('token');
-    const userStr = localStorage.getItem('user');
-
-    if (!token || !userStr) {
+    const user = getCurrentUser();
+    if (!user) {
       router.push('/login');
       return;
     }
 
     if (!userId) {
-      const user = JSON.parse(userStr);
       useAppStore.getState().setUserId(user.id);
     }
   }, [userId, router]);
@@ -86,7 +84,7 @@ export default function VaultPage() {
       }
       localStorage.removeItem(draftKey);
     } catch (error) {
-      console.error('Failed to load note draft:', error);
+      logger.error('Failed to load note draft', error, { vaultId });
     }
   }, [composerMode, noteContent, noteTitle, vaultId]);
 
@@ -96,7 +94,7 @@ export default function VaultPage() {
       const docs = await listDocuments(vaultId);
       setDocuments(docs);
     } catch (err) {
-      console.error('Failed to load documents:', err);
+      logger.error('Failed to load documents', err, { vaultId });
     } finally {
       setIsLoading(false);
     }
@@ -114,7 +112,7 @@ export default function VaultPage() {
       await uploadDocument(e.target.files[0], vaultId);
       await loadDocuments();
     } catch (err) {
-      console.error('Upload failed:', err);
+      logger.error('Upload failed', err, { vaultId, filename: e.target.files?.[0]?.name });
     }
   };
 
@@ -136,7 +134,7 @@ export default function VaultPage() {
       closeComposer();
       await loadDocuments();
     } catch (err) {
-      console.error('Failed to create note:', err);
+      logger.error('Failed to create note', err, { vaultId, noteTitle });
     } finally {
       setIsSubmitting(false);
     }
@@ -150,7 +148,7 @@ export default function VaultPage() {
       closeComposer();
       await loadDocuments();
     } catch (err) {
-      console.error('Failed to ingest URL:', err);
+      logger.error('Failed to ingest URL', err, { vaultId, url: sourceUrl });
     } finally {
       setIsSubmitting(false);
     }
@@ -359,11 +357,11 @@ export default function VaultPage() {
         )}
 
         {composerMode && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="composer-title">
             <div className="w-full max-w-xl rounded-2xl border border-border bg-card p-6 shadow-xl">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-xl font-semibold text-foreground">
+                  <h2 id="composer-title" className="text-xl font-semibold text-foreground">
                     {composerMode === 'note' ? 'Create Note' : 'Add Web Content'}
                   </h2>
                   <p className="mt-1 text-sm text-muted-foreground">
@@ -443,4 +441,3 @@ export default function VaultPage() {
     </PageWrapper>
   );
 }
-

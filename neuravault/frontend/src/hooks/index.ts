@@ -142,8 +142,11 @@ export function useUploadProgress() {
         });
 
         xhr.open('POST', endpoint);
-        const token = localStorage.getItem('token');
-        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.withCredentials = true;
+        const csrfMatch = document.cookie.match(/csrf_token=([^;]+)/);
+        if (csrfMatch?.[1]) {
+          xhr.setRequestHeader('X-CSRF-Token', csrfMatch[1]);
+        }
         xhr.send(formData);
       });
     },

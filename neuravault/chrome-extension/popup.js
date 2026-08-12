@@ -4,7 +4,7 @@
  */
 
 // Configuration
-const API_BASE_URL = 'http://localhost:8000'; // Change for production
+const API_BASE_URL = 'http://localhost:5000'; // Change for production
 const APP_URL = 'http://localhost:3000';
 
 // State
@@ -12,6 +12,7 @@ let currentUser = null;
 let currentVault = null;
 let userVaults = [];
 let selectedText = '';
+let retrySection = 'auth';
 
 // DOM Elements
 const authSection = document.getElementById('auth-section');
@@ -26,15 +27,19 @@ const btnSavePage = document.getElementById('btn-save-page');
 const btnSaveSelection = document.getElementById('btn-save-selection');
 const btnSaveNote = document.getElementById('btn-save-note');
 const btnLogin = document.getElementById('btn-login');
+const btnOpenWebApp = document.getElementById('btn-open-webapp');
 const btnLogout = document.getElementById('link-logout');
+const loginEmailInput = document.getElementById('login-email');
+const loginPasswordInput = document.getElementById('login-password');
+const loginOtpInput = document.getElementById('login-otp');
 
 // Initialize
 async function init() {
-  // Check for stored token
-  const token = await getStoredToken();
-  if (token) {
-    await loadUserData(token);
-  } else {
+  try {
+    await loadUserData();
+  } catch (e) {
+    console.warn('Extension auth bootstrap failed:', e);
+    await clearStoredToken();
     showAuthSection();
   }
 
@@ -87,14 +92,22 @@ async function clearStoredToken() {
 async function apiRequest(endpoint, options = {}) {
   const token = await getStoredToken();
   const url = `${API_BASE_URL}/api/v1${endpoint}`;
+  const headers = {
+    ...options.headers,
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  if (!(options.body instanceof FormData) && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
 
   const response = await fetch(url, {
     ...options,
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
+    credentials: 'include',
+    headers,
   });
 
   if (!response.ok) {
@@ -106,29 +119,35 @@ async function apiRequest(endpoint, options = {}) {
 }
 
 // User Data
-async function loadUserData(token) {
-  try {
-    showStatus('Loading...');
+async function loadUserData() {
+  showStatus('Loading...', 'auth');
 
-    // Get current user
-    const user = await apiRequest('/auth/me');
-    currentUser = user;
+  // Get current user
+  const user = await apiRequest('/auth/me');
+  currentUser = user;
 
-    // Get user vaults
-    const vaults = await apiRequest(`/vaults/user/${user.id}`);
-    userVaults = vaults.vaults || [];
+  // Get accessible vaults using the current backend contract.
+  const vaults = await apiRequest('/vaults/accessible');
+  userVaults = (vaults.vaults || []).map((vault) => ({
+    id: vault.vault_id,
+    name: vault.vault_name,
+    role: vault.role,
+    isOwner: vault.is_owner,
+  }));
 
-    populateVaultSelector();
-    showMainSection();
-  } catch (e) {
-    console.error('Failed to load user data:', e);
-    await clearStoredToken();
-    showAuthSection();
-  }
+  populateVaultSelector();
+  showMainSection();
 }
 
 function populateVaultSelector() {
-  vaultSelect.innerHTML = '<option value="" disabled selected>Select a vault...</option>';
+  vaultSelect.replaceChildren();
+
+  const placeholderOption = document.createElement('option');
+  placeholderOption.value = '';
+  placeholderOption.disabled = true;
+  placeholderOption.selected = true;
+  placeholderOption.textContent = 'Select a vault...';
+  vaultSelect.appendChild(placeholderOption);
 
   userVaults.forEach(vault => {
     const option = document.createElement('option');
@@ -146,16 +165,19 @@ function populateVaultSelector() {
 
 // UI Sections
 function showAuthSection() {
+  retrySection = 'auth';
   hideAllSections();
   authSection.classList.remove('hidden');
 }
 
 function showMainSection() {
+  retrySection = 'main';
   hideAllSections();
   mainSection.classList.remove('hidden');
 }
 
-function showStatus(text) {
+function showStatus(text, fallbackSection = retrySection) {
+  retrySection = fallbackSection;
   hideAllSections();
   document.getElementById('status-text').textContent = text;
   statusSection.classList.remove('hidden');
@@ -191,7 +213,7 @@ async function saveFullPage() {
   }
 
   try {
-    showStatus('Saving page...');
+    showStatus('Saving page...', 'main');
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
@@ -209,13 +231,13 @@ async function saveFullPage() {
 
     const pageData = results[0].result;
 
-    // Create document via API
-    await apiRequest('/documents/url', {
+    await apiRequest('/webclip', {
       method: 'POST',
       body: JSON.stringify({
         url: pageData.url,
         vault_id: vaultId,
         title: pageData.title,
+        is_full_page: true,
       }),
     });
 
@@ -239,16 +261,21 @@ async function saveSelection() {
   }
 
   try {
-    showStatus('Saving selection...');
+    showStatus('Saving selection...', 'main');
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.url) {
+      throw new Error('Could not access the current tab URL.');
+    }
 
-    await apiRequest('/documents/note', {
+    await apiRequest('/webclip', {
       method: 'POST',
       body: JSON.stringify({
-        content: selectedText,
+        url: tab.url,
+        selected_text: selectedText,
         title: `Selection from ${tab.title}`,
         vault_id: vaultId,
+        is_full_page: false,
       }),
     });
 
@@ -274,15 +301,15 @@ async function saveNote() {
 
   try {
     noteModal.classList.add('hidden');
-    showStatus('Saving note...');
+    showStatus('Saving note...', 'main');
 
-    await apiRequest('/documents/note', {
+    const formData = new FormData();
+    formData.append('content', noteText);
+    formData.append('title', 'Quick Note');
+
+    await apiRequest(`/documents/note?vault_id=${encodeURIComponent(vaultId)}`, {
       method: 'POST',
-      body: JSON.stringify({
-        content: noteText,
-        title: 'Quick Note',
-        vault_id: vaultId,
-      }),
+      body: formData,
     });
 
     document.getElementById('note-text').value = '';
@@ -295,16 +322,61 @@ async function saveNote() {
 
 // Auth
 async function login() {
-  // Open login page in new tab
+  const email = loginEmailInput.value.trim();
+  const password = loginPasswordInput.value;
+  const otpCode = loginOtpInput.value.trim();
+
+  if (!email || !password) {
+    showError('Enter your email and password.');
+    return;
+  }
+
+  try {
+    showStatus('Signing in...', 'auth');
+
+    const result = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        email,
+        password,
+        otp_code: otpCode || undefined,
+      }),
+    });
+
+    if (result?.access_token) {
+      await setStoredToken(result.access_token);
+    }
+
+    loginPasswordInput.value = '';
+    loginOtpInput.value = '';
+    await loadUserData();
+  } catch (e) {
+    console.error('Failed to sign in:', e);
+    showError(e.message || 'Failed to sign in');
+  }
+}
+
+function openWebAppLogin() {
   chrome.tabs.create({ url: `${APP_URL}/login` });
   window.close();
 }
 
 async function logout() {
+  try {
+    await apiRequest('/auth/logout', {
+      method: 'POST',
+    });
+  } catch (e) {
+    console.warn('Backend logout failed:', e);
+  }
+
   await clearStoredToken();
   currentUser = null;
   currentVault = null;
   userVaults = [];
+  selectedText = '';
+  loginPasswordInput.value = '';
+  loginOtpInput.value = '';
   showAuthSection();
 }
 
@@ -312,10 +384,32 @@ async function logout() {
 document.addEventListener('DOMContentLoaded', init);
 
 btnLogin.addEventListener('click', login);
+btnOpenWebApp.addEventListener('click', openWebAppLogin);
 btnLogout.addEventListener('click', logout);
 btnSavePage.addEventListener('click', saveFullPage);
 btnSaveSelection.addEventListener('click', saveSelection);
 btnSaveNote.addEventListener('click', () => noteModal.classList.remove('hidden'));
+
+loginPasswordInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    login();
+  }
+});
+
+loginEmailInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    login();
+  }
+});
+
+loginOtpInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    login();
+  }
+});
 
 document.getElementById('btn-cancel-note').addEventListener('click', () => {
   noteModal.classList.add('hidden');
@@ -328,6 +422,10 @@ document.getElementById('btn-close').addEventListener('click', () => {
 });
 
 document.getElementById('btn-retry').addEventListener('click', () => {
+  if (retrySection === 'auth') {
+    showAuthSection();
+    return;
+  }
   showMainSection();
 });
 

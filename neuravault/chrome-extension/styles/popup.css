@@ -99,6 +99,26 @@ body {
   border-color: var(--primary-color);
 }
 
+.input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  font-size: 14px;
+  background: white;
+  color: var(--text-primary);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--primary-color);
+}
+
+.optional {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;

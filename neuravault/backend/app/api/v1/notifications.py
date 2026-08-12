@@ -3,11 +3,11 @@ from sqlalchemy.orm import Session
 from typing import Optional
 from uuid import UUID
 
-from ...api.deps import require_vault_access
-from ...api.v1.auth import get_current_user
-from ...core.database import get_db
-from ...models.user import User
-from ...services.notification import NotificationService
+from app.api.deps import require_vault_access
+from app.api.v1.auth import get_current_user
+from app.core.database import get_db
+from app.models.user import User
+from app.services.notification import NotificationService
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 

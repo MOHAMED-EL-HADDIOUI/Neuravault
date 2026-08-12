@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as d3 from 'd3';
 import { getKnowledgeGraph } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
+import { logger } from '@/lib/logger';
+import { Network, AlertCircle, RefreshCw } from 'lucide-react';
 
 interface Node {
   id: string;
@@ -34,21 +36,26 @@ export function KnowledgeGraph({ vaultId, width = 800, height = 600 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [graphData, setGraphData] = useState<GraphData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
 
-  useEffect(() => {
-    async function loadGraph() {
-      try {
-        const data = await getKnowledgeGraph(vaultId);
-        setGraphData(data);
-      } catch (error) {
-        console.error('Failed to load graph:', error);
-      } finally {
-        setIsLoading(false);
-      }
+  const loadGraph = async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const data = await getKnowledgeGraph(vaultId);
+      setGraphData(data);
+    } catch (err) {
+      logger.error('Failed to load graph', err, { vaultId });
+      setError('Failed to load knowledge graph. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
+  };
+
+  useEffect(() => {
     loadGraph();
   }, [vaultId]);
 
@@ -91,6 +98,13 @@ export function KnowledgeGraph({ vaultId, width = 800, height = 600 }: Props) {
       .style('color', colors.tooltipText)
       .style('border', `1px solid ${colors.tooltipBorder}`);
 
+    const showTooltip = (d: Node, left: string, top: string) => {
+      tooltip.style('opacity', 1).style('left', left).style('top', top);
+      tooltip.selectAll('*').remove();
+      tooltip.append('strong').text(d.title);
+      tooltip.append('div').text(d.source_type);
+    };
+
     // Force simulation
     const simulation = d3.forceSimulation(graphData.nodes as any)
       .force('link', d3.forceLink(graphData.links).id((d: any) => d.id).distance((d: any) => 200 * (1 - d.value)))
@@ -124,11 +138,7 @@ export function KnowledgeGraph({ vaultId, width = 800, height = 600 }: Props) {
       .attr('aria-label', (d: Node) => `Node: ${d.title}, type: ${d.source_type}`)
       .style('cursor', 'pointer')
       .on('focus', function(event: FocusEvent, d: Node) {
-        tooltip
-          .style('opacity', 1)
-          .html(`<strong>${d.title}</strong><br/>${d.source_type}`)
-          .style('left', '50%')
-          .style('top', '50%');
+        showTooltip(d, '50%', '50%');
         setSelectedNode(d);
       })
       .on('blur', function() {
@@ -137,8 +147,8 @@ export function KnowledgeGraph({ vaultId, width = 800, height = 600 }: Props) {
       .on('keydown', function(event: KeyboardEvent, d: Node) {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          // Could navigate to document here
-          console.log('Navigate to:', d.id);
+          // Navigate to document
+          logger.debug('Navigate to document', { documentId: d.id });
         }
       })
       .call(d3.drag<SVGCircleElement, Node>()
@@ -148,11 +158,7 @@ export function KnowledgeGraph({ vaultId, width = 800, height = 600 }: Props) {
 
     // Add tooltips for mouse
     node.on('mouseover', (event: MouseEvent, d: Node) => {
-      tooltip
-        .style('opacity', 1)
-        .html(`<strong>${d.title}</strong><br/>${d.source_type}`)
-        .style('left', (event.offsetX + 10) + 'px')
-        .style('top', (event.offsetY - 10) + 'px');
+      showTooltip(d, `${event.offsetX + 10}px`, `${event.offsetY - 10}px`);
       setSelectedNode(d);
     })
     .on('mouseout', () => {
@@ -201,6 +207,43 @@ export function KnowledgeGraph({ vaultId, width = 800, height = 600 }: Props) {
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-2"></div>
           <p className="text-muted-foreground">Building knowledge graph...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex items-center justify-center h-96 bg-muted rounded-lg border border-border">
+        <div className="text-center px-4">
+          <div className="w-16 h-16 rounded-2xl bg-destructive/10 flex items-center justify-center mx-auto mb-4">
+            <AlertCircle className="w-8 h-8 text-destructive" />
+          </div>
+          <h3 className="text-lg font-semibold text-foreground mb-2">Graph Error</h3>
+          <p className="text-muted-foreground mb-4 max-w-sm">{error}</p>
+          <button
+            onClick={loadGraph}
+            className="px-4 py-2 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-colors font-medium inline-flex items-center gap-2 text-sm"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!graphData || graphData.nodes.length === 0) {
+    return (
+      <div className="flex items-center justify-center h-96 bg-muted rounded-lg border border-border">
+        <div className="text-center px-4">
+          <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center mx-auto mb-4">
+            <Network className="w-8 h-8 text-muted-foreground opacity-50" />
+          </div>
+          <h3 className="text-lg font-semibold text-foreground mb-2">No connections yet</h3>
+          <p className="text-muted-foreground max-w-sm">
+            Upload more documents to your vault. Connections will appear when documents share similar content.
+          </p>
         </div>
       </div>
     );

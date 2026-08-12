@@ -4,20 +4,27 @@ Document Ingestion Service with Security Measures
 This module handles document processing with protections against SSRF,
 path traversal, and other security vulnerabilities.
 """
+import os
 import re
 import uuid
-import asyncio
-import hashlib
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Optional
+
+import httpx
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
 
-from ..models.document import Document, DocumentStatus, SourceType
-from ..models.chunk import Chunk
-from ..services.embedding import embedding_service
+from app.models.document import Document, DocumentStatus, SourceType
+from app.models.chunk import Chunk
+from app.core.paths import UPLOADS_DIR
+from app.services.embedding import embedding_service
 from .chunking import chunk_text, count_tokens
-from app.core.security import validate_url, validate_file_extension, validate_safe_path
+from app.core.security import (
+    SafeAsyncHTTPTransport,
+    validate_url,
+    validate_safe_path,
+)
+from app.core.timeouts import create_async_client
 
 
 # Allowed file extensions and their MIME types
@@ -33,7 +40,6 @@ ALLOWED_MIME_TYPES = {
     'audio/wav',
 }
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
-
 
 class IngestionService:
     """
@@ -54,18 +60,26 @@ class IngestionService:
         """
         Main entry point for processing a document.
         Extracts text, chunks, embeds, and stores in database.
+        Tracks progress for real-time feedback.
         """
+        from .progress import ProgressTracker
+
         try:
-            # Step 1: Extract text based on source type
+            # Step 1: Extract text based on source type (20% of progress)
+            ProgressTracker.set_stage("extracting", f"Extracting text from {document.filename}")
             text = await self._extract_text(document)
             document.raw_text = text
             document.word_count = len(text.split())
             document.status = DocumentStatus.PROCESSING
+            ProgressTracker.update_progress(20, 100, "extracting", {"filename": document.filename})
 
-            # Step 2: Chunk the text
+            # Step 2: Chunk the text (30% of progress)
+            ProgressTracker.set_stage("chunking", "Breaking document into chunks")
             chunks = chunk_text(text, chunk_size=512, overlap=50, min_chunk_size=100)
+            ProgressTracker.update_progress(30, 100, "chunking", {"chunk_count": len(chunks)})
 
-            # Step 3: Create chunk records
+            # Step 3: Create chunk records (40% of progress)
+            ProgressTracker.set_stage("preparing", "Preparing chunks for embedding")
             chunk_records = []
             chunk_texts = []
             for i, chunk_content in enumerate(chunks):
@@ -85,18 +99,37 @@ class IngestionService:
                 self.db.add(chunk)
 
             self.db.flush()
+            ProgressTracker.update_progress(40, 100, "preparing", {"chunk_count": len(chunks)})
 
-            # Step 4: Generate embeddings in batches
-            embeddings = embedding_service.batch_embed(chunk_texts, batch_size=50)
+            # Step 4: Generate embeddings in batches (40-80% of progress)
+            ProgressTracker.set_stage("embedding", "Generating AI embeddings")
+            embeddings = []
+            batch_size = 50
+            total_batches = (len(chunk_texts) + batch_size - 1) // batch_size
 
-            # Step 5: Assign embeddings to chunks
+            for batch_idx in range(0, len(chunk_texts), batch_size):
+                batch = chunk_texts[batch_idx:batch_idx + batch_size]
+                batch_embeddings = embedding_service.batch_embed(batch, batch_size=batch_size)
+                embeddings.extend(batch_embeddings)
+
+                # Update progress for this batch
+                current_batch = (batch_idx // batch_size) + 1
+                progress = 40 + int((current_batch / total_batches) * 40)
+                ProgressTracker.update_progress(
+                    progress, 100, "embedding",
+                    {"batch": current_batch, "total_batches": total_batches}
+                )
+
+            # Step 5: Assign embeddings to chunks (90% of progress)
+            ProgressTracker.set_stage("saving", "Saving to database")
             for i, chunk in enumerate(chunk_records):
                 chunk.embedding = embeddings[i]
+            ProgressTracker.update_progress(90, 100, "saving")
 
-            # Step 6: Mark document as ready
+            # Step 6: Mark document as ready (100% of progress)
             document.status = DocumentStatus.READY
-
             self.db.commit()
+            ProgressTracker.update_progress(100, 100, "complete", {"filename": document.filename})
 
         except Exception as e:
             document.status = DocumentStatus.FAILED
@@ -227,34 +260,61 @@ class IngestionService:
 
     async def _extract_web_content(self, url: str) -> str:
         """
-        Extract text from web page using httpx.
-        SECURITY: URL is validated before fetching to prevent SSRF.
+        Extract text from web page using httpx with DNS rebinding protection.
+        SECURITY: URL is validated before fetching and resolved IPs are re-checked.
         """
-        import httpx
-        
-        async with httpx.AsyncClient(
-            timeout=30.0, 
-            follow_redirects=True,
-            headers={
-                "User-Agent": "Neuravault/1.0 (Document Ingestion Bot)"
-            }
-        ) as client:
-            response = await client.get(url)
-            response.raise_for_status()
-            
-            # Limit response size
-            html = response.text[:10 * 1024 * 1024]  # 10MB max
-            
-            # Remove scripts and styles
-            text = re.sub(
-                r"<script[^>]*>.*?</script>", "", html, flags=re.DOTALL | re.IGNORECASE
-            )
-            text = re.sub(
-                r"<style[^>]*>.*?</style>", "", text, flags=re.DOTALL | re.IGNORECASE
-            )
-            text = re.sub(r"<[^>]+>", " ", text)
-            text = re.sub(r"\s+", " ", text)
-            return text.strip()[:500000]  # Limit to 500K chars
+        transport = SafeAsyncHTTPTransport()
+
+        try:
+            async with create_async_client(
+                timeout="default",
+                transport=transport,
+                follow_redirects=False,
+                headers={
+                    "User-Agent": "Neuravault/1.0 (Document Ingestion Bot)"
+                }
+            ) as client:
+                response = await client.get(url)
+                if response.is_redirect:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Redirecting URLs are not allowed",
+                    )
+                response.raise_for_status()
+
+                # Limit response size
+                html = response.text[:10 * 1024 * 1024]  # 10MB max
+
+                # Remove scripts and styles
+                text = re.sub(
+                    r"<script[^>]*>.*?</script>",
+                    "",
+                    html,
+                    flags=re.DOTALL | re.IGNORECASE,
+                )
+                text = re.sub(
+                    r"<style[^>]*>.*?</style>",
+                    "",
+                    text,
+                    flags=re.DOTALL | re.IGNORECASE,
+                )
+                text = re.sub(r"<[^>]+>", " ", text)
+                text = re.sub(r"\s+", " ", text)
+                return text.strip()[:500000]  # Limit to 500K chars
+        except HTTPException:
+            raise
+        except httpx.TimeoutException as exc:
+            raise HTTPException(status_code=504, detail="Request to URL timed out") from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Blocked or unreachable URL",
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Failed to fetch URL",
+            ) from exc
 
     async def _extract_image_text(self, file_path: str) -> str:
         """Extract text from image using Google Vision OCR."""
@@ -282,7 +342,7 @@ class IngestionService:
         self._validate_file(file_path, {'.mp3', '.wav'})
         
         from openai import OpenAI
-        from ..core.config import settings
+        from app.core.config import settings
 
         if not settings.OPENAI_API_KEY:
             raise ValueError("OpenAI API key not configured for audio transcription")
@@ -381,8 +441,3 @@ class IngestionService:
                 return match.group(1)
         
         return None
-
-
-# Get uploads directory path
-UPLOADS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "uploads")
-os.makedirs(UPLOADS_DIR, exist_ok=True)

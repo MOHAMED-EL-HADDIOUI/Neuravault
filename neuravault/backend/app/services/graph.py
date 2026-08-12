@@ -3,8 +3,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 import numpy as np
 from sklearn.cluster import DBSCAN
-from ..models.document import Document, DocumentStatus
-from ..models.knowledge_edge import KnowledgeEdge
+from app.models.document import Document, DocumentStatus
+from app.models.knowledge_edge import KnowledgeEdge
 from .embedding import embedding_service
 
 class GraphService:
@@ -39,7 +39,8 @@ class GraphService:
     def build_graph(
         self,
         vault_id: str,
-        threshold: float = 0.75
+        threshold: float = 0.75,
+        max_documents: int = 500
     ) -> List[Dict[str, Any]]:
         """
         Build knowledge graph edges for a vault.
@@ -48,6 +49,7 @@ class GraphService:
         Args:
             vault_id: UUID of the vault
             threshold: Minimum similarity for creating an edge
+            max_documents: Cap on documents to compare (prevents O(n^2) blowup)
 
         Returns:
             List of created edges
@@ -58,7 +60,7 @@ class GraphService:
         if not doc_embeddings:
             return []
 
-        doc_ids = list(doc_embeddings.keys())
+        doc_ids = list(doc_embeddings.keys())[:max_documents]
         vectors = np.array([doc_embeddings[did] for did in doc_ids])
 
         # Step 2: Compute pairwise cosine similarity
