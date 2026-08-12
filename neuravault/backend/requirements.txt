@@ -64,7 +64,7 @@ structlog==24.4.0
 python-json-logger==3.2.1
 sentry-sdk[fastapi,sqlalchemy,celery]==2.19.2
 prometheus-client==0.21.0
-psutil==6.1.0
+psutil==7.2.2
 
 # Security Scanning
 safety==3.2.11
